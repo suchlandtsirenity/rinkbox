@@ -423,6 +423,87 @@ test('set families group OPC, SP, and Upper Deck Series cleanly with per-release
   }
 });
 
+test('finish, patch types, extensible sig variations, vibes (fav/sentimental/blah), manual set end, and compare-years', async () => {
+  const { server, store } = createAppServer({ dbPath: ':memory:' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Card with base material + Holo finish + 3-color patch + brand new custom sig variation
+    const created = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Series 1',
+      card_number: '12',
+      player: 'Connor Zary',
+      team: 'CGY',
+      material: 'Chrome',
+      finish: 'Holo / Rainbow Foil',
+      is_mem: 1,
+      patch_type: '3-Color Patch',
+      is_auto: 1,
+      sig_variation: 'Zary Pre-NHL No #47',
+      is_fav: 1,
+      is_sentimental: 1
+    });
+    assert.equal(created.card.finish, 'Holo / Rainbow Foil');
+    assert.equal(created.card.patch_type, '3-Color Patch');
+    assert.equal(created.card.sig_variation, 'Zary Pre-NHL No #47');
+    assert.equal(created.card.is_fav, 1);
+    assert.equal(created.card.is_sentimental, 1);
+
+    // Custom sig variation was automatically remembered in settings!
+    assert.ok(store.getSettings().sig_variations.includes('Zary Pre-NHL No #47'));
+
+    // 2. Same set in another season for Compare Over Years
+    const nextYr = store.addOrIncrementCard({
+      season: '2024-25',
+      set_name: 'Upper Deck Series 1',
+      card_number: '12',
+      player: 'Connor Zary',
+      team: 'CGY',
+      material: 'Standard',
+      finish: 'Foil',
+      is_blah: 1
+    });
+
+    // 3. Toggle flags via HTTP API
+    const flagRes = await fetch(`${base}/api/cards/${nextYr.card.id}/flags`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_fav: 1, is_blah: 0 })
+    });
+    assert.equal(flagRes.status, 200);
+    const flagData = await flagRes.json();
+    assert.equal(flagData.card.is_fav, 1);
+    assert.equal(flagData.card.is_blah, 0);
+
+    // Filter by fav & sentimental
+    assert.equal(store.listCards({ view: 'fav' }).total, 2);
+    assert.equal(store.listCards({ view: 'sentimental' }).total, 1);
+
+    // 4. Save manual End # range for a custom set
+    store.updateSettings({
+      set_ranges: { '2024-25||Upper Deck Series 1': { start: 1, end: 250 } }
+    });
+    const setsRes = await fetch(`${base}/api/sets`);
+    const setsData = await setsRes.json();
+    const s24 = setsData.sets.find((s) => s.season === '2024-25' && s.set_name === 'Upper Deck Series 1');
+    assert.deepEqual(s24.custom_range, { start: 1, end: 250 });
+
+    // 5. Compare Over Years endpoint returns chronological seasons
+    const cmpRes = await fetch(`${base}/api/compare-years?set_name=Upper%20Deck%20Series%201`);
+    assert.equal(cmpRes.status, 200);
+    const cmpData = await cmpRes.json();
+    assert.equal(cmpData.seasons.length, 2);
+    assert.equal(cmpData.seasons[0].season, '2023-24');
+    assert.equal(cmpData.seasons[1].season, '2024-25');
+    assert.ok(cmpData.seasons[0].finishes.includes('Holo / Rainbow Foil'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('HTTP server v2 endpoints (settings, split, bulk-lines, pc, supplies, photo upload)', async () => {
   const tmpPhotos = fs.mkdtempSync(path.join(os.tmpdir(), 'rinkbox-photos-'));
   const { server } = createAppServer({ dbPath: ':memory:', photosDir: tmpPhotos });

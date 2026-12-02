@@ -14,6 +14,11 @@
       if (ui.theme) root.dataset.theme = ui.theme;
       if (ui.density) root.dataset.density = ui.density;
       if (ui.corners) root.dataset.corners = ui.corners;
+      if (ui.customColors && typeof ui.customColors === 'object') {
+        Object.keys(ui.customColors).forEach(function (k) {
+          if (ui.customColors[k]) root.style.setProperty(k, ui.customColors[k]);
+        });
+      }
     } catch {}
   </script>
   <title>RinkBox — Hockey Card Inventory</title>
@@ -160,11 +165,15 @@
           </div>
         </div>
 
-        <!-- Physical stock, thickness pt, sleeve, and case/holder row -->
+        <!-- Physical stock, finish, thickness pt, sleeve, and case/holder row -->
         <div class="intake-physical-row">
           <div class="field">
-            <label for="in-material">Card Stock / Material</label>
+            <label for="in-material">Base Material</label>
             <select id="in-material" name="material"></select>
+          </div>
+          <div class="field">
+            <label for="in-finish">Surface Finish</label>
+            <select id="in-finish" name="finish"></select>
           </div>
           <div class="field">
             <label for="in-pt">Thickness (pt)</label>
@@ -188,14 +197,14 @@
             <select id="in-holder" name="holder"></select>
           </div>
           <div class="field">
-            <label for="in-target-protection">Needs Upgrade To</label>
+            <label for="in-target-protection">Needs Upgrade</label>
             <select id="in-target-protection" name="target_protection"></select>
           </div>
         </div>
 
-        <!-- Quick tags & optional extras -->
+        <!-- Quick tags, vibes, & contextual fields -->
         <div class="intake-tags-row">
-          <div class="chip-group" role="group" aria-label="Card attributes">
+          <div class="chip-group" role="group" aria-label="Card attributes and vibes">
             <label class="toggle-chip"><input type="checkbox" id="in-rookie" name="is_rookie"><span>RC</span></label>
             <label class="toggle-chip"><input type="checkbox" id="in-auto" name="is_auto"><span>Auto</span></label>
             <label class="toggle-chip"><input type="checkbox" id="in-mem" name="is_mem"><span>Mem / Patch</span></label>
@@ -203,9 +212,20 @@
             <label class="toggle-chip"><input type="checkbox" id="in-insert" name="is_insert"><span>Insert</span></label>
             <label class="toggle-chip"><input type="checkbox" id="in-pc" name="is_pc"><span>PC</span></label>
             <label class="toggle-chip"><input type="checkbox" id="in-trade" name="for_trade"><span>For Trade</span></label>
+            <label class="toggle-chip toggle-chip-fav"><input type="checkbox" id="in-fav" name="is_fav"><span>♥ Fav</span></label>
+            <label class="toggle-chip toggle-chip-sent"><input type="checkbox" id="in-sentimental" name="is_sentimental"><span>✦ Sentimental</span></label>
+            <label class="toggle-chip toggle-chip-blah"><input type="checkbox" id="in-blah" name="is_blah"><span>~ Blah</span></label>
           </div>
 
           <div class="intake-optional-fields">
+            <label class="inline-mini-field" id="in-patch-wrap" hidden>
+              <span>Patch</span>
+              <input id="in-patch-type" name="patch_type" list="dl-patch-types" placeholder="2-Color Patch" style="inline-size:132px">
+            </label>
+            <label class="inline-mini-field" id="in-sig-wrap" hidden>
+              <span>Sig Var.</span>
+              <input id="in-sig-variation" name="sig_variation" list="dl-sig-variations" placeholder="No Jersey #" style="inline-size:140px">
+            </label>
             <label class="inline-mini-field" id="in-plate-color-wrap" hidden>
               <span>CMYK</span>
               <select id="in-plate-color" name="plate_color">
@@ -290,6 +310,9 @@
 
         <div class="filter-pills" id="quick-filter-pills" role="group" aria-label="Quick filters">
           <button type="button" class="filter-pill is-active" data-view="all">All</button>
+          <button type="button" class="filter-pill" data-view="fav">♥ Favourites</button>
+          <button type="button" class="filter-pill" data-view="sentimental">✦ Sentimental</button>
+          <button type="button" class="filter-pill" data-view="blah">~ Blah</button>
           <button type="button" class="filter-pill" data-view="dupes">Dupes (2+)</button>
           <button type="button" class="filter-pill" data-view="rookies">Rookies</button>
           <button type="button" class="filter-pill" data-view="hits">Hits</button>
@@ -331,7 +354,8 @@
         <div class="meta-bar-right">
           <div class="layout-switch" role="group" aria-label="Display layout">
             <button type="button" class="layout-btn is-active" data-layout-mode="table" aria-pressed="true" title="Ledger table view">Table</button>
-            <button type="button" class="layout-btn" data-layout-mode="grid" aria-pressed="false" title="Visual binder card grid">Binder Grid</button>
+            <button type="button" class="layout-btn" data-layout-mode="grid" aria-pressed="false" title="Visual card gallery">Gallery</button>
+            <button type="button" class="layout-btn" data-layout-mode="filmstrip" aria-pressed="false" title="Horizontal showcase with info dock at the bottom">Showcase</button>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-edit-visible-lines" hidden>Edit Visible Lines...</button>
         </div>
@@ -409,21 +433,38 @@
         </table>
       </div>
 
-      <!-- Binder Card Grid View (alternative visual layout) -->
-      <div id="cards-grid-view" class="cards-grid-view" hidden aria-label="Hockey card binder grid"></div>
+      <!-- Gallery View (Card Wall) -->
+      <div id="cards-grid-view" class="cards-grid-view" hidden aria-label="Hockey card gallery"></div>
+
+      <!-- Horizontal Showcase View (Scrollable card strip on top, full info dock on bottom) -->
+      <div id="cards-filmstrip-view" class="filmstrip-view" hidden aria-label="Horizontal card showcase">
+        <div class="filmstrip-stage">
+          <button type="button" class="btn btn-secondary filmstrip-nav" id="btn-film-prev" aria-label="Previous card">‹</button>
+          <div id="filmstrip-track" class="filmstrip-track" tabindex="0" role="listbox" aria-label="Cards"></div>
+          <button type="button" class="btn btn-secondary filmstrip-nav" id="btn-film-next" aria-label="Next card">›</button>
+        </div>
+        <div id="filmstrip-info" class="filmstrip-info"></div>
+      </div>
     </section>
 
     <!-- Sets & Checklists Panel -->
     <section id="panel-sets" class="tab-panel is-inactive" role="tabpanel" aria-labelledby="tab-sets">
       <div class="sets-intro">
         <div>
-          <h2>Sets &amp; Number Checklists</h2>
-          <p>Click any owned number for <strong>+1 dupe</strong>, click a missing gap to add it, or use <strong>Bulk Edit Set</strong> to set thickness/stock/sleeves for an entire set at once.</p>
+          <h2>Sets &amp; Checklists</h2>
+          <p>Switch between compact <strong>Number Tiles</strong> and <strong>Gallery Set View</strong> (with blank frames for missing cards), set a manual <strong>End #</strong> on any line, or compare the same set across years.</p>
         </div>
-        <label class="lock-toggle">
-          <input type="checkbox" id="sets-show-gaps" checked>
-          <span>Show missing number gaps</span>
-        </label>
+        <div class="sets-intro-controls">
+          <div class="layout-switch" role="group" aria-label="Set checklist view mode">
+            <button type="button" class="layout-btn is-active" data-sets-mode="tiles" aria-pressed="true">Number Tiles</button>
+            <button type="button" class="layout-btn" data-sets-mode="gallery" aria-pressed="false">Gallery Set View</button>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-open-compare-years">Compare Over Years</button>
+          <label class="lock-toggle">
+            <input type="checkbox" id="sets-show-gaps" checked>
+            <span>Show missing gaps</span>
+          </label>
+        </div>
       </div>
       <div id="sets-grid" class="sets-grid"></div>
     </section>
@@ -475,6 +516,34 @@
   <datalist id="dl-players"></datalist>
   <datalist id="dl-teams"></datalist>
   <datalist id="dl-variants"></datalist>
+  <datalist id="dl-patch-types"></datalist>
+  <datalist id="dl-sig-variations"></datalist>
+  <input type="file" id="quick-photo-file" accept="image/png,image/jpeg,image/webp" hidden>
+
+  <!-- Compare Same Set Over Years Dialog -->
+  <dialog id="compare-dialog" class="app-dialog app-dialog-xl" closedby="any" aria-labelledby="compare-dialog-title">
+    <div class="dialog-header">
+      <h2 id="compare-dialog-title">Compare Set Across Years</h2>
+      <button type="button" class="btn-icon" data-close-dialog="compare-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <div class="compare-toolbar">
+        <div class="field" style="flex:1;min-inline-size:210px">
+          <label for="cmp-set-select">Choose Set or Product Line</label>
+          <select id="cmp-set-select"></select>
+        </div>
+        <div class="layout-switch" role="group" aria-label="Photo side">
+          <button type="button" class="layout-btn is-active" data-cmp-side="front" aria-pressed="true">Fronts</button>
+          <button type="button" class="layout-btn" data-cmp-side="back" aria-pressed="false">Backs</button>
+        </div>
+      </div>
+      <div id="compare-lanes" class="compare-lanes"></div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">Tip: Click "+ Add Photo" on any card to snap or attach a local front/back picture.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="compare-dialog">Close</button>
+    </div>
+  </dialog>
 
   <!-- True-Scale pt Thickness Visualizer Dialog -->
   <dialog id="pt-gauge-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="pt-gauge-title">
@@ -652,8 +721,12 @@
         <p class="dialog-help" id="bulk-batch-desc">Only fields you fill in or toggle below will be updated across all selected cards.</p>
         <div class="dialog-grid">
           <div class="field">
-            <label for="be-material">Set Stock / Material</label>
+            <label for="be-material">Set Base Material</label>
             <select id="be-material"></select>
+          </div>
+          <div class="field">
+            <label for="be-finish">Set Surface Finish</label>
+            <select id="be-finish"></select>
           </div>
           <div class="field">
             <label for="be-pt">Set Thickness (pt)</label>
@@ -714,6 +787,16 @@
               <option value="">(no change)</option>
               <option value="1">Mark as Plate 1/1</option>
               <option value="0">Not a Plate</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="be-fav">Favourite / Vibe</label>
+            <select id="be-fav">
+              <option value="">(no change)</option>
+              <option value="fav:1">♥ Mark Favourite</option>
+              <option value="fav:0">Clear Favourite</option>
+              <option value="sent:1">✦ Mark Sentimental</option>
+              <option value="blah:1">~ Mark Blah</option>
             </select>
           </div>
         </div>
@@ -806,14 +889,29 @@
           <input id="ed-variant" name="variant" list="dl-variants">
         </div>
         <div class="field">
-          <label for="ed-material">Card Stock / Material</label>
+          <label for="ed-material">Base Material</label>
           <select id="ed-material" name="material"></select>
+        </div>
+        <div class="field">
+          <label for="ed-finish">Surface Finish (Holo/Foil)</label>
+          <select id="ed-finish" name="finish"></select>
         </div>
         <div class="field">
           <label for="ed-pt">Thickness (pt)</label>
           <div class="input-with-btn">
             <select id="ed-pt" name="thickness_pt"></select>
             <button type="button" class="btn btn-secondary btn-sm" data-open-pt-for="ed-pt">Gauge</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="ed-patch-type">Patch / Mem Type</label>
+          <input id="ed-patch-type" name="patch_type" list="dl-patch-types" placeholder="e.g. 3-Color Patch, Solo, Tag">
+        </div>
+        <div class="field">
+          <label for="ed-sig-variation">Sig Variation (Extensible)</label>
+          <div class="input-with-btn">
+            <input id="ed-sig-variation" name="sig_variation" list="dl-sig-variations" placeholder="e.g. No Jersey #, Pre-NHL Sig">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-save-sig-var" title="Save this signature variation to your reusable list">+Save</button>
           </div>
         </div>
         <div class="field">
@@ -881,6 +979,9 @@
         <label class="toggle-chip"><input type="checkbox" id="ed-insert" name="is_insert"><span>Insert</span></label>
         <label class="toggle-chip"><input type="checkbox" id="ed-pc" name="is_pc"><span>PC</span></label>
         <label class="toggle-chip"><input type="checkbox" id="ed-trade" name="for_trade"><span>For Trade</span></label>
+        <label class="toggle-chip toggle-chip-fav"><input type="checkbox" id="ed-fav" name="is_fav"><span>♥ Fav</span></label>
+        <label class="toggle-chip toggle-chip-sent"><input type="checkbox" id="ed-sentimental" name="is_sentimental"><span>✦ Sentimental</span></label>
+        <label class="toggle-chip toggle-chip-blah"><input type="checkbox" id="ed-blah" name="is_blah"><span>~ Blah</span></label>
       </div>
 
       <!-- Local Photos (front / back) -->
@@ -974,13 +1075,36 @@
     </div>
     <div class="dialog-body tools-sections">
       <section class="tools-section">
-        <h3>Color Theme Palette</h3>
-        <p class="muted">Every palette automatically adapts to both Light &amp; Dark mode with high contrast.</p>
+        <h3>1. Color Scheme Palette (Independent of Theme Style)</h3>
+        <p class="muted">Pick a starting palette, then tweak any color directly below — or export/import colors on their own or bundled with your layout theme.</p>
         <div id="theme-swatch-grid" class="theme-swatch-grid" role="radiogroup" aria-label="Color theme palette"></div>
+
+        <div class="color-customizer">
+          <div class="color-customizer-head">
+            <strong>Direct Color Editor</strong>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-custom-colors">Clear Custom Tweaks</button>
+          </div>
+          <div class="color-pickers-grid">
+            <label class="color-picker-chip"><input type="color" data-color-var="--bg"><span>Background</span></label>
+            <label class="color-picker-chip"><input type="color" data-color-var="--surface"><span>Surface</span></label>
+            <label class="color-picker-chip"><input type="color" data-color-var="--accent"><span>Accent</span></label>
+            <label class="color-picker-chip"><input type="color" data-color-var="--text"><span>Text</span></label>
+            <label class="color-picker-chip"><input type="color" data-color-var="--border-strong"><span>Borders</span></label>
+            <label class="color-picker-chip"><input type="color" data-color-var="--dupe-border"><span>Dupe Accent</span></label>
+          </div>
+          <div class="tools-btn-row" style="margin-top:0.35rem;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-export-colors-only">Export Colors Only (.json)</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-export-full-theme">Export Full Theme (.json)</button>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+              Import Colors / Theme
+              <input type="file" id="import-theme-file" accept=".json,application/json" hidden>
+            </label>
+          </div>
+        </div>
       </section>
 
       <section class="tools-section">
-        <h3>Mode, Density &amp; Corner Style</h3>
+        <h3>2. Theme Style (Mode, Density &amp; Corners)</h3>
         <div class="prefs-row">
           <div class="pref-group">
             <span class="pref-label">Color Scheme</span>

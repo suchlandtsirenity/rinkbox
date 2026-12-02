@@ -103,6 +103,9 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
   const variant = normalizeText(raw.variant) || 'Base';
   const is_plate = raw.is_plate ? 1 : 0;
   const plate_color = is_plate ? normalizeText(raw.plate_color) : '';
+  const finish = normalizeText(raw.finish);
+  const patch_type = normalizeText(raw.patch_type);
+  const sig_variation = normalizeText(raw.sig_variation);
   let serial_number = normalizeText(raw.serial_number);
   if (is_plate && !serial_number) {
     serial_number = '1/1';
@@ -172,9 +175,15 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
     is_insert: raw.is_insert ? 1 : 0,
     is_pc: raw.is_pc ? 1 : 0,
     for_trade: raw.for_trade ? 1 : 0,
+    is_fav: raw.is_fav ? 1 : 0,
+    is_sentimental: raw.is_sentimental ? 1 : 0,
+    is_blah: raw.is_blah ? 1 : 0,
     is_plate,
     plate_color,
     material,
+    finish,
+    patch_type,
+    sig_variation,
     thickness_pt,
     condition,
     graded,
@@ -260,9 +269,15 @@ export function createCardStore(dbPath) {
       is_insert INTEGER NOT NULL DEFAULT 0,
       is_pc INTEGER NOT NULL DEFAULT 0,
       for_trade INTEGER NOT NULL DEFAULT 0,
+      is_fav INTEGER NOT NULL DEFAULT 0,
+      is_sentimental INTEGER NOT NULL DEFAULT 0,
+      is_blah INTEGER NOT NULL DEFAULT 0,
       is_plate INTEGER NOT NULL DEFAULT 0,
       plate_color TEXT NOT NULL DEFAULT '',
       material TEXT NOT NULL DEFAULT 'Standard',
+      finish TEXT NOT NULL DEFAULT '',
+      patch_type TEXT NOT NULL DEFAULT '',
+      sig_variation TEXT NOT NULL DEFAULT '',
       thickness_pt INTEGER NOT NULL DEFAULT 35,
       condition TEXT NOT NULL DEFAULT 'NM-MT',
       graded TEXT NOT NULL DEFAULT '',
@@ -297,6 +312,12 @@ export function createCardStore(dbPath) {
     ['is_plate', 'INTEGER NOT NULL DEFAULT 0'],
     ['plate_color', "TEXT NOT NULL DEFAULT ''"],
     ['material', "TEXT NOT NULL DEFAULT 'Standard'"],
+    ['finish', "TEXT NOT NULL DEFAULT ''"],
+    ['patch_type', "TEXT NOT NULL DEFAULT ''"],
+    ['sig_variation', "TEXT NOT NULL DEFAULT ''"],
+    ['is_fav', 'INTEGER NOT NULL DEFAULT 0'],
+    ['is_sentimental', 'INTEGER NOT NULL DEFAULT 0'],
+    ['is_blah', 'INTEGER NOT NULL DEFAULT 0'],
     ['thickness_pt', 'INTEGER NOT NULL DEFAULT 35'],
     ['sleeve', "TEXT NOT NULL DEFAULT ''"],
     ['holder', "TEXT NOT NULL DEFAULT ''"],
@@ -385,6 +406,10 @@ export function createCardStore(dbPath) {
           : structuredClone(DEFAULT_SETTINGS.protection_rules),
         pinned_pcs: Array.isArray(parsed.pinned_pcs) ? parsed.pinned_pcs : [],
         supplies: parsed.supplies && typeof parsed.supplies === 'object' ? parsed.supplies : {},
+        sig_variations: Array.isArray(parsed.sig_variations)
+          ? [...new Set([...DEFAULT_SETTINGS.sig_variations, ...parsed.sig_variations])]
+          : [...DEFAULT_SETTINGS.sig_variations],
+        set_ranges: parsed.set_ranges && typeof parsed.set_ranges === 'object' ? parsed.set_ranges : {},
         set_stock_memory: {
           ...DEFAULT_SETTINGS.set_stock_memory,
           ...(parsed.set_stock_memory || {})
@@ -408,6 +433,13 @@ export function createCardStore(dbPath) {
         ? [...new Set(patch.pinned_pcs.map(normalizeText).filter(Boolean))]
         : current.pinned_pcs,
       supplies: patch.supplies && typeof patch.supplies === 'object' ? patch.supplies : current.supplies,
+      sig_variations: Array.isArray(patch.sig_variations)
+        ? [...new Set(patch.sig_variations.map(normalizeText).filter(Boolean))]
+        : current.sig_variations,
+      set_ranges:
+        patch.set_ranges && typeof patch.set_ranges === 'object'
+          ? { ...current.set_ranges, ...patch.set_ranges }
+          : current.set_ranges,
       set_stock_memory:
         patch.set_stock_memory && typeof patch.set_stock_memory === 'object'
           ? { ...current.set_stock_memory, ...patch.set_stock_memory }
@@ -415,6 +447,16 @@ export function createCardStore(dbPath) {
     };
     setSettingStmt.run('app_settings', JSON.stringify(next));
     return next;
+  }
+
+  function rememberSigVariation(sig) {
+    const clean = normalizeText(sig);
+    if (!clean) return;
+    const current = getSettings();
+    if (!current.sig_variations.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+      current.sig_variations.push(clean);
+      setSettingStmt.run('app_settings', JSON.stringify(current));
+    }
   }
 
   function rememberSetStock(setName, material, thicknessPt) {
@@ -437,7 +479,8 @@ export function createCardStore(dbPath) {
         player, players_json, team, teams_json, card_format,
         variant, serial_number, qty,
         is_rookie, is_auto, is_mem, is_insert, is_pc, for_trade,
-        is_plate, plate_color, material, thickness_pt,
+        is_fav, is_sentimental, is_blah,
+        is_plate, plate_color, material, finish, patch_type, sig_variation, thickness_pt,
         condition, graded, location, est_value, notes,
         sleeve, holder, protection, target_protection, photo_front, photo_back, split_group,
         created_at, updated_at
@@ -446,7 +489,8 @@ export function createCardStore(dbPath) {
         ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?,
+        ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?,
         ?, ?
@@ -461,7 +505,8 @@ export function createCardStore(dbPath) {
         player = ?, players_json = ?, team = ?, teams_json = ?, card_format = ?,
         variant = ?, serial_number = ?, qty = ?,
         is_rookie = ?, is_auto = ?, is_mem = ?, is_insert = ?, is_pc = ?, for_trade = ?,
-        is_plate = ?, plate_color = ?, material = ?, thickness_pt = ?,
+        is_fav = ?, is_sentimental = ?, is_blah = ?,
+        is_plate = ?, plate_color = ?, material = ?, finish = ?, patch_type = ?, sig_variation = ?, thickness_pt = ?,
         condition = ?, graded = ?, location = ?, est_value = ?, notes = ?,
         sleeve = ?, holder = ?, protection = ?, target_protection = ?, photo_front = ?, photo_back = ?, split_group = ?,
         updated_at = ?
@@ -514,9 +559,15 @@ export function createCardStore(dbPath) {
       clean.is_insert,
       clean.is_pc,
       clean.for_trade,
+      clean.is_fav,
+      clean.is_sentimental,
+      clean.is_blah,
       clean.is_plate,
       clean.plate_color,
       clean.material,
+      clean.finish,
+      clean.patch_type,
+      clean.sig_variation,
       clean.thickness_pt,
       clean.condition,
       clean.graded,
@@ -536,6 +587,9 @@ export function createCardStore(dbPath) {
 
     if (raw.material || raw.thickness_pt) {
       rememberSetStock(clean.set_name, clean.material, clean.thickness_pt);
+    }
+    if (clean.sig_variation) {
+      rememberSigVariation(clean.sig_variation);
     }
 
     return {
@@ -582,9 +636,15 @@ export function createCardStore(dbPath) {
       clean.is_insert,
       clean.is_pc,
       clean.for_trade,
+      clean.is_fav,
+      clean.is_sentimental,
+      clean.is_blah,
       clean.is_plate,
       clean.plate_color,
       clean.material,
+      clean.finish,
+      clean.patch_type,
+      clean.sig_variation,
       clean.thickness_pt,
       clean.condition,
       clean.graded,
@@ -601,6 +661,27 @@ export function createCardStore(dbPath) {
       now,
       existing.id
     );
+    if (clean.sig_variation) {
+      rememberSigVariation(clean.sig_variation);
+    }
+    return hydrateCardRow(stmts.getById.get(existing.id));
+  }
+
+  function toggleCardFlags(id, patch = {}) {
+    const existing = stmts.getById.get(Number(id));
+    if (!existing) return null;
+    const allowed = ['is_fav', 'is_sentimental', 'is_blah', 'is_pc', 'for_trade'];
+    const sets = [];
+    const vals = [];
+    for (const k of allowed) {
+      if (patch[k] !== undefined) {
+        sets.push(`${k} = ?`);
+        vals.push(patch[k] ? 1 : 0);
+      }
+    }
+    if (!sets.length) return hydrateCardRow(existing);
+    const now = new Date().toISOString();
+    db.prepare(`UPDATE cards SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...vals, now, existing.id);
     return hydrateCardRow(stmts.getById.get(existing.id));
   }
 
@@ -695,9 +776,15 @@ export function createCardStore(dbPath) {
       clean.is_insert,
       clean.is_pc,
       clean.for_trade,
+      clean.is_fav,
+      clean.is_sentimental,
+      clean.is_blah,
       clean.is_plate,
       clean.plate_color,
       clean.material,
+      clean.finish,
+      clean.patch_type,
+      clean.sig_variation,
       clean.thickness_pt,
       clean.condition,
       clean.graded,
@@ -816,6 +903,12 @@ export function createCardStore(dbPath) {
       where.push("(target_protection != '' AND target_protection != holder AND target_protection != sleeve AND target_protection != protection)");
     } else if (view === 'pc') {
       where.push('is_pc = 1');
+    } else if (view === 'fav') {
+      where.push('is_fav = 1');
+    } else if (view === 'sentimental') {
+      where.push('is_sentimental = 1');
+    } else if (view === 'blah') {
+      where.push('is_blah = 1');
     }
 
     if (filters.season) {
@@ -874,6 +967,9 @@ export function createCardStore(dbPath) {
           OR lower(graded) LIKE ?
           OR lower(serial_number) LIKE ?
           OR lower(material) LIKE ?
+          OR lower(finish) LIKE ?
+          OR lower(patch_type) LIKE ?
+          OR lower(sig_variation) LIKE ?
           OR lower(protection) LIKE ?
           OR lower(plate_color) LIKE ?
           OR lower(card_format) LIKE ?
@@ -881,7 +977,7 @@ export function createCardStore(dbPath) {
         )`);
         const like = `%${cleanTok}%`;
         params.push(
-          like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like
+          like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like
         );
       }
     }
@@ -1072,17 +1168,27 @@ export function createCardStore(dbPath) {
       .all();
 
     const cardsBySetStmt = db.prepare(`
-      SELECT id, card_number, card_number_num, player, team, subset, variant, qty, is_rookie, is_plate, plate_color, material, thickness_pt, protection
+      SELECT id, card_number, card_number_num, player, team, subset, variant, qty,
+             is_rookie, is_auto, is_mem, is_plate, plate_color, is_fav, is_sentimental, is_blah,
+             material, finish, patch_type, sig_variation, thickness_pt, sleeve, holder, protection,
+             photo_front, photo_back
       FROM cards
       WHERE season = ? AND set_name = ?
       ORDER BY COALESCE(card_number_num, 9999999), lower(card_number), lower(player)
     `);
 
-    const flatSets = groups.map((g) => ({
-      ...g,
-      set_family: g.set_family || inferSetFamily(g.set_name),
-      cards: cardsBySetStmt.all(g.season, g.set_name)
-    }));
+    const settings = getSettings();
+    const setRanges = settings.set_ranges || {};
+
+    const flatSets = groups.map((g) => {
+      const rangeKey = `${g.season}||${g.set_name}`;
+      return {
+        ...g,
+        set_family: g.set_family || inferSetFamily(g.set_name),
+        custom_range: setRanges[rangeKey] || null,
+        cards: cardsBySetStmt.all(g.season, g.set_name)
+      };
+    });
 
     // Group releases into parent Season + Product Family buckets (e.g. OPC -> Normal + Platinum, SP -> SP/SPA/SPGU/SPx, UD Series -> S1/S2/Extended)
     const familyMap = new Map();
@@ -1115,6 +1221,67 @@ export function createCardStore(dbPath) {
     return {
       sets: flatSets,
       families: [...familyMap.values()]
+    };
+  }
+
+  function compareSetOverYears({ set_name = '', set_family = '' } = {}) {
+    const sn = normalizeText(set_name);
+    const sf = normalizeText(set_family);
+    let rows = [];
+    if (sn) {
+      rows = db
+        .prepare(`
+          SELECT * FROM cards
+          WHERE lower(set_name) = lower(?)
+          ORDER BY season ASC, CASE WHEN photo_front != '' THEN 0 ELSE 1 END, is_fav DESC, COALESCE(card_number_num, 9999999)
+        `)
+        .all(sn)
+        .map(hydrateCardRow);
+    } else if (sf) {
+      rows = db
+        .prepare(`
+          SELECT * FROM cards
+          WHERE lower(set_family) = lower(?)
+          ORDER BY season ASC, CASE WHEN photo_front != '' THEN 0 ELSE 1 END, is_fav DESC, COALESCE(card_number_num, 9999999)
+        `)
+        .all(sf)
+        .map(hydrateCardRow);
+    }
+
+    const bySeason = new Map();
+    for (const c of rows) {
+      const s = c.season || 'Unspecified';
+      if (!bySeason.has(s)) {
+        bySeason.set(s, {
+          season: s,
+          total_unique: 0,
+          with_photos: 0,
+          materials: new Set(),
+          finishes: new Set(),
+          pts: new Set(),
+          cards: []
+        });
+      }
+      const bucket = bySeason.get(s);
+      bucket.total_unique++;
+      if (c.photo_front || c.photo_back) bucket.with_photos++;
+      if (c.material) bucket.materials.add(c.material);
+      if (c.finish) bucket.finishes.add(c.finish);
+      if (c.thickness_pt) bucket.pts.add(`${c.thickness_pt}pt`);
+      bucket.cards.push(c);
+    }
+
+    return {
+      query: sn || sf,
+      seasons: [...bySeason.values()].map((b) => ({
+        season: b.season,
+        total_unique: b.total_unique,
+        with_photos: b.with_photos,
+        materials: [...b.materials],
+        finishes: [...b.finishes],
+        pts: [...b.pts],
+        cards: b.cards
+      }))
     };
   }
 
@@ -1256,6 +1423,9 @@ export function createCardStore(dbPath) {
         if (patch.location !== undefined) next.location = patch.location;
         if (patch.condition !== undefined && patch.condition !== '') next.condition = patch.condition;
         if (patch.material !== undefined && patch.material !== '') next.material = patch.material;
+        if (patch.finish !== undefined && patch.finish !== '__unchanged__') next.finish = patch.finish;
+        if (patch.patch_type !== undefined && patch.patch_type !== '__unchanged__') next.patch_type = patch.patch_type;
+        if (patch.sig_variation !== undefined && patch.sig_variation !== '__unchanged__') next.sig_variation = patch.sig_variation;
         if (patch.thickness_pt !== undefined && patch.thickness_pt !== '') {
           next.thickness_pt = Number(patch.thickness_pt);
         }
@@ -1264,6 +1434,9 @@ export function createCardStore(dbPath) {
         }
         if (patch.is_pc !== undefined) next.is_pc = patch.is_pc ? 1 : 0;
         if (patch.for_trade !== undefined) next.for_trade = patch.for_trade ? 1 : 0;
+        if (patch.is_fav !== undefined) next.is_fav = patch.is_fav ? 1 : 0;
+        if (patch.is_sentimental !== undefined) next.is_sentimental = patch.is_sentimental ? 1 : 0;
+        if (patch.is_blah !== undefined) next.is_blah = patch.is_blah ? 1 : 0;
         if (patch.is_plate !== undefined) next.is_plate = patch.is_plate ? 1 : 0;
         if (patch.plate_color !== undefined) next.plate_color = patch.plate_color;
         if (patch.target_protection !== undefined) next.target_protection = patch.target_protection;
@@ -1418,6 +1591,7 @@ export function createCardStore(dbPath) {
     getCard,
     addOrIncrementCard,
     updateCard,
+    toggleCardFlags,
     splitCardCopy,
     adjustQty,
     deleteCard,
@@ -1426,6 +1600,7 @@ export function createCardStore(dbPath) {
     listCards,
     getSummary,
     getSetsOverview,
+    compareSetOverYears,
     getPlayerPc,
     getNeedsSupplies,
     bulkUpdate,

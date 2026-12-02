@@ -4,6 +4,9 @@ import {
   POPULAR_SETS,
   COMMON_VARIANTS,
   CARD_MATERIALS,
+  CARD_FINISHES,
+  PATCH_TYPES,
+  DEFAULT_SIG_VARIATIONS,
   PT_SIZES,
   SLEEVE_TYPES,
   HOLDER_TYPES,
@@ -41,6 +44,11 @@ const state = {
   matches: [],
   exactMatch: null,
   showSetGaps: true,
+  setsMode: 'tiles',
+  filmstripSelectedId: null,
+  flippedCardIds: new Set(),
+  compareSide: 'front',
+  quickPhotoTarget: null,
   activePcPlayer: '',
   bulkEditCards: [],
   ptTargetSelectId: 'in-pt',
@@ -165,6 +173,7 @@ const UI_THEMES = [
 
 const DEFAULT_UI_PREFS = {
   theme: 'ice',
+  customColors: {},
   density: 'comfortable',
   corners: 'rounded',
   layout: 'table',
@@ -175,14 +184,45 @@ const DEFAULT_UI_PREFS = {
   autoHideHeader: true
 };
 
-let uiPrefs = { ...DEFAULT_UI_PREFS };
+const EDITABLE_COLOR_VARS = ['--bg', '--surface', '--accent', '--text', '--border-strong', '--dupe-border'];
+
+function cssColorToHex(colorStr) {
+  const probe = document.createElement('span');
+  probe.style.color = colorStr;
+  probe.style.display = 'none';
+  document.body.appendChild(probe);
+  const resolved = getComputedStyle(probe).color;
+  probe.remove();
+  const m = resolved.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (!m) return '#1552b8';
+  return (
+    '#' +
+    [m[1], m[2], m[3]]
+      .map((n) => Number(n).toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+function downloadJsonFile(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+let uiPrefs = { ...DEFAULT_UI_PREFS, customColors: {} };
 
 function loadUiPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem('rinkbox-ui-prefs') || '{}');
-    uiPrefs = { ...DEFAULT_UI_PREFS, ...raw };
+    uiPrefs = { ...DEFAULT_UI_PREFS, ...raw, customColors: { ...(raw.customColors || {}) } };
   } catch {
-    uiPrefs = { ...DEFAULT_UI_PREFS };
+    uiPrefs = { ...DEFAULT_UI_PREFS, customColors: {} };
   }
 }
 
@@ -192,10 +232,25 @@ function saveUiPrefs() {
   } catch {}
 }
 
+function syncColorPickersToComputed() {
+  const cs = getComputedStyle(document.documentElement);
+  for (const input of $$('[data-color-var]')) {
+    const varName = input.dataset.colorVar;
+    const raw = uiPrefs.customColors?.[varName] || cs.getPropertyValue(varName).trim();
+    if (raw) input.value = cssColorToHex(raw);
+  }
+}
+
 function applyUiPrefs() {
   const root = document.documentElement;
   if (uiPrefs.theme && uiPrefs.theme !== 'ice') root.dataset.theme = uiPrefs.theme;
   else delete root.dataset.theme;
+
+  // Apply or clear direct custom color overrides independently of theme style
+  for (const v of EDITABLE_COLOR_VARS) {
+    if (uiPrefs.customColors?.[v]) root.style.setProperty(v, uiPrefs.customColors[v]);
+    else root.style.removeProperty(v);
+  }
 
   if (uiPrefs.density && uiPrefs.density !== 'comfortable') root.dataset.density = uiPrefs.density;
   else delete root.dataset.density;
@@ -209,7 +264,6 @@ function applyUiPrefs() {
     $('.app-header')?.classList.remove('is-hidden');
   }
 
-  // Table column visibility
   const table = $('#cards-table');
   if (table) {
     table.classList.toggle('hide-col-stock', !uiPrefs.showColStock);
@@ -217,7 +271,6 @@ function applyUiPrefs() {
     table.classList.toggle('hide-col-box', !uiPrefs.showColBox);
   }
 
-  // Collapsible Quick Entry
   const body = $('#intake-body');
   const toggleBtn = $('#btn-toggle-intake');
   if (body && toggleBtn) {
@@ -225,14 +278,12 @@ function applyUiPrefs() {
     toggleBtn.setAttribute('aria-expanded', String(!uiPrefs.intakeCollapsed));
   }
 
-  // Layout switcher buttons
   for (const btn of $$('[data-layout-mode]')) {
     const active = btn.dataset.layoutMode === uiPrefs.layout;
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', String(active));
   }
 
-  // Sync settings controls
   for (const r of $$('input[name="ui-theme"]')) r.checked = r.value === uiPrefs.theme;
   for (const r of $$('input[name="ui-density"]')) r.checked = r.value === uiPrefs.density;
   for (const r of $$('input[name="ui-corners"]')) r.checked = r.value === uiPrefs.corners;
@@ -241,11 +292,13 @@ function applyUiPrefs() {
   if ($('#opt-col-box')) $('#opt-col-box').checked = Boolean(uiPrefs.showColBox);
   if ($('#opt-auto-hide-header')) $('#opt-auto-hide-header').checked = Boolean(uiPrefs.autoHideHeader);
 
-  // Sync table vs grid visibility if cards are loaded
   if (state.cards.length) {
-    $('#table-wrapper').hidden = uiPrefs.layout === 'grid';
+    $('#table-wrapper').hidden = uiPrefs.layout !== 'table';
     $('#cards-grid-view').hidden = uiPrefs.layout !== 'grid';
+    $('#cards-filmstrip-view').hidden = uiPrefs.layout !== 'filmstrip';
   }
+
+  syncColorPickersToComputed();
 }
 
 function setupThemeControl() {
@@ -297,10 +350,100 @@ function setupThemeControl() {
     r.addEventListener('change', () => {
       if (!r.checked) return;
       uiPrefs.theme = r.value;
+      uiPrefs.customColors = {};
       saveUiPrefs();
       applyUiPrefs();
     });
   }
+
+  // Direct color pickers (independent color scheme tweaking)
+  for (const picker of $$('[data-color-var]')) {
+    picker.addEventListener('input', (e) => {
+      const varName = picker.dataset.colorVar;
+      uiPrefs.customColors = { ...(uiPrefs.customColors || {}), [varName]: e.target.value };
+      document.documentElement.style.setProperty(varName, e.target.value);
+      saveUiPrefs();
+    });
+  }
+
+  $('#btn-clear-custom-colors')?.addEventListener('click', () => {
+    uiPrefs.customColors = {};
+    saveUiPrefs();
+    applyUiPrefs();
+    showToast('Cleared custom color tweaks.');
+  });
+
+  const getCurrentColorMode = () => {
+    try {
+      return localStorage.getItem('color-scheme') || 'system';
+    } catch {
+      return 'system';
+    }
+  };
+
+  $('#btn-export-colors-only')?.addEventListener('click', () => {
+    downloadJsonFile(`rinkbox-colors-${uiPrefs.theme}.json`, {
+      app: 'RinkBox',
+      type: 'color-scheme',
+      version: 1,
+      basePalette: uiPrefs.theme,
+      colorMode: getCurrentColorMode(),
+      customColors: uiPrefs.customColors || {}
+    });
+    showToast('Exported color scheme JSON.');
+  });
+
+  $('#btn-export-full-theme')?.addEventListener('click', () => {
+    downloadJsonFile(`rinkbox-theme-${uiPrefs.theme}.json`, {
+      app: 'RinkBox',
+      type: 'full-theme',
+      version: 1,
+      colorScheme: {
+        basePalette: uiPrefs.theme,
+        colorMode: getCurrentColorMode(),
+        customColors: uiPrefs.customColors || {}
+      },
+      style: {
+        density: uiPrefs.density,
+        corners: uiPrefs.corners,
+        layout: uiPrefs.layout,
+        autoHideHeader: uiPrefs.autoHideHeader,
+        showColStock: uiPrefs.showColStock,
+        showColProt: uiPrefs.showColProt,
+        showColBox: uiPrefs.showColBox
+      }
+    });
+    showToast('Exported full theme JSON.');
+  });
+
+  $('#import-theme-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const scheme = data.type === 'full-theme' ? data.colorScheme || {} : data;
+      if (scheme.basePalette) uiPrefs.theme = scheme.basePalette;
+      uiPrefs.customColors = scheme.customColors && typeof scheme.customColors === 'object' ? { ...scheme.customColors } : {};
+      if (scheme.colorMode) {
+        try {
+          if (scheme.colorMode === 'system') localStorage.removeItem('color-scheme');
+          else localStorage.setItem('color-scheme', scheme.colorMode);
+        } catch {}
+        syncColorSchemeUI();
+      }
+      if (data.type === 'full-theme' && data.style) {
+        Object.assign(uiPrefs, data.style);
+      }
+      saveUiPrefs();
+      applyUiPrefs();
+      if (uiPrefs.layout === 'grid') renderBinderGrid(state.cards);
+      else if (uiPrefs.layout === 'filmstrip') renderFilmstripView(state.cards);
+      showToast(data.type === 'full-theme' ? 'Imported full theme!' : 'Imported color scheme!');
+    } catch (err) {
+      showToast(`Invalid theme JSON: ${err.message}`);
+    }
+  });
 
   for (const r of $$('input[name="ui-density"]')) {
     r.addEventListener('change', () => {
@@ -345,16 +488,17 @@ function setupThemeControl() {
       saveUiPrefs();
       applyUiPrefs();
       if (uiPrefs.layout === 'grid') renderBinderGrid(state.cards);
+      else if (uiPrefs.layout === 'filmstrip') renderFilmstripView(state.cards);
     });
   }
 
   $('#btn-reset-ui-prefs')?.addEventListener('click', () => {
-    uiPrefs = { ...DEFAULT_UI_PREFS };
+    uiPrefs = { ...DEFAULT_UI_PREFS, customColors: {} };
     saveUiPrefs();
     try { localStorage.removeItem('color-scheme'); } catch {}
     syncColorSchemeUI();
     applyUiPrefs();
-    showToast('Reset theme and display options to defaults.');
+    showToast('Reset theme, colors, and display options to defaults.');
   });
 
   // Scroll-state auto-hide header fallback for browsers without container-type: scroll-state
@@ -420,12 +564,20 @@ function initStaticInputs() {
   ).join('');
   $('#dl-variants').innerHTML = COMMON_VARIANTS.map((v) => `<option value="${escapeHtml(v)}"></option>`).join('');
   $('#dl-sets').innerHTML = POPULAR_SETS.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
+  $('#dl-patch-types').innerHTML = PATCH_TYPES.map((p) => `<option value="${escapeHtml(p)}"></option>`).join('');
+  $('#dl-sig-variations').innerHTML = DEFAULT_SIG_VARIATIONS.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
 
   $('#in-material').innerHTML = materialOptionsHtml({ value: '', label: 'Auto (Set / Base default)' });
   $('#ed-material').innerHTML = materialOptionsHtml(null);
   $('#cfg-def-material').innerHTML = materialOptionsHtml(null);
   $('#rl-material').innerHTML = materialOptionsHtml({ value: '', label: 'Any stock' });
   $('#be-material').innerHTML = materialOptionsHtml({ value: '', label: '(no change)' });
+
+  $('#in-finish').innerHTML = listOptionsHtml(CARD_FINISHES, { value: '', label: 'None / Default' });
+  $('#ed-finish').innerHTML = listOptionsHtml(CARD_FINISHES, { value: '', label: 'None / Default' });
+  $('#be-finish').innerHTML =
+    '<option value="__unchanged__">(no change)</option><option value="">Clear finish</option>' +
+    CARD_FINISHES.map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('');
 
   $('#in-pt').innerHTML = ptOptionsHtml({ value: '', label: 'Auto (Set / Base default)' });
   $('#ed-pt').innerHTML = ptOptionsHtml(null);
@@ -482,6 +634,8 @@ function updateDynamicFacets(facets) {
   populateSelect('#filter-location', 'All boxes', facets.locations, state.location);
 
   updateSubsetDatalist();
+  const sigs = state.settings?.sig_variations || DEFAULT_SIG_VARIATIONS;
+  $('#dl-sig-variations').innerHTML = sigs.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
 }
 
 function updateSubsetDatalist() {
@@ -766,12 +920,7 @@ function plateBadgeHtml(c) {
   return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
 }
 
-function buildCardRow(c, index) {
-  const tr = document.createElement('tr');
-  tr.dataset.id = String(c.id);
-  if (index >= 20) tr.classList.add('deferred-row');
-
-  const extras = Math.max(0, c.qty - 1);
+function buildCardBadgesHtml(c) {
   const tags = [];
   if (c.card_format && c.card_format !== 'Single') {
     tags.push(`<span class="badge badge-multi">${escapeHtml(c.card_format)}</span>`);
@@ -779,18 +928,79 @@ function buildCardRow(c, index) {
   const pb = plateBadgeHtml(c);
   if (pb) tags.push(pb);
   if (c.is_rookie) tags.push('<span class="badge badge-rc">RC</span>');
-  if (c.is_auto) tags.push('<span class="badge badge-hit">AUTO</span>');
-  if (c.is_mem) tags.push('<span class="badge badge-hit">MEM</span>');
+  if (c.is_auto) {
+    tags.push(`<span class="badge badge-hit">AUTO${c.sig_variation ? ' · ' + escapeHtml(c.sig_variation) : ''}</span>`);
+  } else if (c.sig_variation) {
+    tags.push(`<span class="badge badge-hit">${escapeHtml(c.sig_variation)}</span>`);
+  }
+  if (c.is_mem) {
+    tags.push(`<span class="badge badge-hit">${escapeHtml(c.patch_type || 'MEM')}</span>`);
+  } else if (c.patch_type) {
+    tags.push(`<span class="badge badge-hit">${escapeHtml(c.patch_type)}</span>`);
+  }
+  if (c.finish && c.finish !== 'None / Matte') {
+    tags.push(`<span class="badge badge-neutral">${escapeHtml(c.finish)}</span>`);
+  }
   if (c.serial_number) tags.push(`<span class="badge badge-hit">${escapeHtml(c.serial_number)}</span>`);
   if (c.graded) tags.push(`<span class="badge badge-neutral">${escapeHtml(c.graded)}</span>`);
-  if (c.is_pc) tags.push('<span class="badge badge-pc">PC</span>');
+  if (c.is_pc) tags.push('<span class="badge badge-pc">★ PC</span>');
   if (c.for_trade) tags.push('<span class="badge badge-trade">TRADE</span>');
+  if (c.is_sentimental) tags.push('<span class="badge badge-sent">✦ Sentimental</span>');
+  if (c.is_blah) tags.push('<span class="badge badge-blah">~ Blah</span>');
+  return tags;
+}
+
+function buildVibeButtonsHtml(c, compact = false) {
+  const favBtn = `<button type="button" class="vibe-btn${c.is_fav ? ' is-fav' : ''}" data-toggle-flag="is_fav" data-id="${c.id}" aria-pressed="${Boolean(c.is_fav)}" title="Toggle Favourite">♥</button>`;
+  if (compact) return favBtn;
+  const sentBtn = `<button type="button" class="vibe-btn${c.is_sentimental ? ' is-sent' : ''}" data-toggle-flag="is_sentimental" data-id="${c.id}" aria-pressed="${Boolean(c.is_sentimental)}" title="Toggle Sentimental">✦</button>`;
+  const blahBtn = `<button type="button" class="vibe-btn${c.is_blah ? ' is-blah' : ''}" data-toggle-flag="is_blah" data-id="${c.id}" aria-pressed="${Boolean(c.is_blah)}" title="Toggle Blah">~</button>`;
+  return `${favBtn}${sentBtn}${blahBtn}`;
+}
+
+function buildPhotoFrameHtml(c, sideOverride = null) {
+  const flipped = sideOverride ? sideOverride === 'back' : state.flippedCardIds.has(c.id);
+  const activeSide = flipped && c.photo_back ? 'back' : c.photo_front ? 'front' : c.photo_back ? 'back' : 'front';
+  const photoFile = sideOverride === 'back' ? c.photo_back : sideOverride === 'front' ? c.photo_front : activeSide === 'back' ? c.photo_back : c.photo_front;
+  const hasBoth = Boolean(c.photo_front && c.photo_back);
+  const uploadSide = sideOverride || (c.photo_front ? 'back' : 'front');
+
+  if (photoFile) {
+    return `
+      <div class="card-photo-frame">
+        <img src="/photos/${encodeURIComponent(photoFile)}" alt="${escapeHtml(c.player)} (${activeSide})" loading="lazy">
+        <div class="card-photo-overlay">
+          ${hasBoth && !sideOverride ? `<button type="button" class="btn btn-secondary" data-flip-card="${c.id}" title="Flip front/back">${flipped ? 'Front' : 'Back'}</button>` : ''}
+          <button type="button" class="btn btn-secondary" data-quick-photo-id="${c.id}" data-quick-photo-side="${uploadSide}" title="Upload ${uploadSide} photo">+Photo</button>
+        </div>
+      </div>
+    `;
+  }
+  return `
+    <div class="card-photo-frame">
+      <div class="card-photo-placeholder">
+        <strong>${c.card_number ? '#' + escapeHtml(c.card_number) : 'Card'}</strong>
+        <span>${escapeHtml(c.team || c.season || 'No photo')}</span>
+        <button type="button" class="btn btn-sm btn-secondary" data-quick-photo-id="${c.id}" data-quick-photo-side="${sideOverride || 'front'}">+ Add Photo</button>
+      </div>
+    </div>
+  `;
+}
+
+function buildCardRow(c, index) {
+  const tr = document.createElement('tr');
+  tr.dataset.id = String(c.id);
+  if (index >= 20) tr.classList.add('deferred-row');
+
+  const extras = Math.max(0, c.qty - 1);
+  const tags = buildCardBadgesHtml(c);
 
   const checked = state.selectedIds.has(c.id) ? 'checked' : '';
   const numSortVal = c.card_number_num ?? 9999999;
   const thumb = c.photo_front
     ? `<img src="/photos/${encodeURIComponent(c.photo_front)}" alt="" class="thumb-dot"> `
     : '';
+  const stockLine = [c.material || 'Standard', c.finish && c.finish !== 'None / Matte' ? c.finish : ''].filter(Boolean).join(' · ');
 
   tr.innerHTML = `
     <td class="col-check">
@@ -819,7 +1029,7 @@ function buildCardRow(c, index) {
     </td>
     <td data-value="${c.thickness_pt || 35}">
       <div><span class="pt-pill">${c.thickness_pt || 35}pt</span></div>
-      <div class="set-variant">${escapeHtml(c.material || 'Standard')}</div>
+      <div class="set-variant">${escapeHtml(stockLine)}</div>
     </td>
     <td data-value="${escapeHtml(c.protection || '')}">
       <div>${escapeHtml(c.protection || 'Inner Sleeve')}</div>
@@ -841,6 +1051,7 @@ function buildCardRow(c, index) {
     </td>
     <td class="col-actions">
       <div class="row-actions">
+        ${buildVibeButtonsHtml(c, true)}
         ${state.activeTab === 'dupes' && extras > 0
           ? `<button type="button" class="btn btn-sm btn-secondary" data-qty-delta="-1" data-id="${c.id}" title="Mark one extra copy as traded or sold">−1 Traded</button>`
           : ''}
@@ -890,6 +1101,7 @@ function renderTable(data) {
     wrapper.hidden = true;
     $('#cards-grid-view').hidden = true;
     $('#cards-grid-view').innerHTML = '';
+    $('#cards-filmstrip-view').hidden = true;
     empty.hidden = false;
     const totalOwned = state.summary?.stats.unique_cards || 0;
     if (totalOwned === 0) {
@@ -910,17 +1122,17 @@ function renderTable(data) {
   }
 
   empty.hidden = true;
-  wrapper.hidden = uiPrefs.layout === 'grid';
+  wrapper.hidden = uiPrefs.layout !== 'table';
   $('#cards-grid-view').hidden = uiPrefs.layout !== 'grid';
+  $('#cards-filmstrip-view').hidden = uiPrefs.layout !== 'filmstrip';
 
   const frag = document.createDocumentFragment();
   data.items.forEach((card, i) => frag.appendChild(buildCardRow(card, i)));
   tbody.innerHTML = '';
   tbody.appendChild(frag);
 
-  if (uiPrefs.layout === 'grid') {
-    renderBinderGrid(data.items);
-  }
+  if (uiPrefs.layout === 'grid') renderBinderGrid(data.items);
+  else if (uiPrefs.layout === 'filmstrip') renderFilmstripView(data.items);
 
   for (const th of $$('#cards-table thead th')) th.removeAttribute('aria-sort');
   $('#select-all-visible').checked = false;
@@ -932,22 +1144,12 @@ function renderBinderGrid(items) {
   grid.innerHTML = items
     .map((c, idx) => {
       const extras = Math.max(0, c.qty - 1);
-      const tags = [];
-      if (c.card_format && c.card_format !== 'Single') tags.push(`<span class="badge badge-multi">${escapeHtml(c.card_format)}</span>`);
-      const pb = plateBadgeHtml(c);
-      if (pb) tags.push(pb);
-      if (c.is_rookie) tags.push('<span class="badge badge-rc">RC</span>');
-      if (c.is_auto) tags.push('<span class="badge badge-hit">AUTO</span>');
-      if (c.is_mem) tags.push('<span class="badge badge-hit">MEM</span>');
-      if (c.serial_number) tags.push(`<span class="badge badge-hit">${escapeHtml(c.serial_number)}</span>`);
-      if (c.is_pc) tags.push('<span class="badge badge-pc">★ PC</span>');
-      if (c.for_trade) tags.push('<span class="badge badge-trade">TRADE</span>');
-
+      const tags = buildCardBadgesHtml(c);
       const setLine = [c.season, c.set_name].filter(Boolean).join(' · ');
       const subLine = [c.subset, c.variant && c.variant !== 'Base' ? c.variant : ''].filter(Boolean).join(' · ');
       return `
         <article class="binder-tile${idx >= 12 ? ' deferred-section' : ''}">
-          ${c.photo_front ? `<img class="binder-tile-photo" src="/photos/${encodeURIComponent(c.photo_front)}" alt="${escapeHtml(c.player)} card photo" loading="lazy">` : ''}
+          ${buildPhotoFrameHtml(c)}
           <div class="binder-tile-top">
             <div>
               <div class="player-name">${escapeHtml(c.player)}</div>
@@ -971,12 +1173,87 @@ function renderBinderGrid(items) {
               </div>
               ${extras > 0 ? `<span class="badge badge-dupe">+${extras}</span>` : ''}
             </div>
-            <button type="button" class="btn btn-sm btn-secondary" data-edit-id="${c.id}">Edit</button>
+            <div class="row-actions">
+              ${buildVibeButtonsHtml(c, false)}
+              <button type="button" class="btn btn-sm btn-secondary" data-edit-id="${c.id}">Edit</button>
+            </div>
           </div>
         </article>
       `;
     })
     .join('');
+}
+
+function renderFilmstripView(items) {
+  const track = $('#filmstrip-track');
+  if (!track || !items.length) return;
+  if (!state.filmstripSelectedId || !items.some((c) => c.id === state.filmstripSelectedId)) {
+    state.filmstripSelectedId = items[0].id;
+  }
+
+  track.innerHTML = items
+    .map((c) => {
+      const selected = c.id === state.filmstripSelectedId;
+      const thumbPhoto = c.photo_front || c.photo_back;
+      return `
+        <button type="button" role="option" aria-selected="${selected}" class="filmstrip-card${selected ? ' is-selected' : ''}" data-film-select="${c.id}">
+          <div class="card-photo-frame">
+            ${
+              thumbPhoto
+                ? `<img src="/photos/${encodeURIComponent(thumbPhoto)}" alt="${escapeHtml(c.player)}" loading="lazy">`
+                : `<div class="card-photo-placeholder"><strong>${c.card_number ? '#' + escapeHtml(c.card_number) : 'Card'}</strong><span>${escapeHtml(c.team || c.season || '')}</span></div>`
+            }
+          </div>
+          <div class="filmstrip-card-caption">${c.is_fav ? '♥ ' : ''}${escapeHtml(c.player)}</div>
+          <div class="filmstrip-card-sub">${escapeHtml([c.season, c.set_name].filter(Boolean).join(' '))}</div>
+        </button>
+      `;
+    })
+    .join('');
+
+  const activeCard = items.find((c) => c.id === state.filmstripSelectedId) || items[0];
+  renderFilmstripInfo(activeCard);
+}
+
+function renderFilmstripInfo(c) {
+  const info = $('#filmstrip-info');
+  if (!info || !c) return;
+  const extras = Math.max(0, c.qty - 1);
+  const tags = buildCardBadgesHtml(c);
+  const setFull = [c.season, c.set_name, c.subset, c.variant && c.variant !== 'Base' ? c.variant : '']
+    .filter(Boolean)
+    .join(' · ');
+
+  info.innerHTML = `
+    <div>${buildPhotoFrameHtml(c)}</div>
+    <div class="filmstrip-info-main">
+      <div class="filmstrip-info-head">
+        <div>
+          <h3>${escapeHtml(c.player)} ${c.card_number ? `<span class="card-num-mono muted">#${escapeHtml(c.card_number)}</span>` : ''}</h3>
+          <div class="muted">${escapeHtml(setFull)} ${c.team ? `· <span class="team-code">${escapeHtml(c.team)}</span>` : ''}</div>
+        </div>
+        <div class="row-actions">
+          ${buildVibeButtonsHtml(c, false)}
+          <div class="qty-stepper">
+            <button type="button" data-qty-delta="-1" data-id="${c.id}" ${c.qty <= 1 ? 'disabled' : ''}>−</button>
+            <span>${c.qty}</span>
+            <button type="button" data-qty-delta="1" data-id="${c.id}">+</button>
+          </div>
+          ${extras > 0 ? `<span class="badge badge-dupe">+${extras}</span>` : ''}
+          <button type="button" class="btn btn-sm btn-primary" data-edit-id="${c.id}">Edit Card</button>
+        </div>
+      </div>
+      ${tags.length ? `<div class="tag-row">${tags.join('')}</div>` : ''}
+      <dl class="filmstrip-specs">
+        <div><dt>Material &amp; Finish</dt><dd>${escapeHtml(c.material || 'Standard')}${c.finish ? ' · ' + escapeHtml(c.finish) : ''} (${c.thickness_pt || 35}pt)</dd></div>
+        <div><dt>Protection</dt><dd>${escapeHtml(c.protection || 'Inner Sleeve')}${c.needs_upgrade ? ` · ⚠ Needs ${escapeHtml(c.target_protection)}` : ''}</dd></div>
+        <div><dt>Box / Condition</dt><dd>${escapeHtml(c.location || 'Unassigned')} · ${escapeHtml(c.condition)}${c.est_value !== null && c.est_value !== undefined ? ' · ' + formatMoney(c.est_value) : ''}</dd></div>
+        ${c.patch_type ? `<div><dt>Patch / Mem</dt><dd>${escapeHtml(c.patch_type)}</dd></div>` : ''}
+        ${c.sig_variation ? `<div><dt>Sig Variation</dt><dd>${escapeHtml(c.sig_variation)}</dd></div>` : ''}
+        ${c.notes ? `<div><dt>Notes</dt><dd>${escapeHtml(c.notes)}</dd></div>` : ''}
+      </dl>
+    </div>
+  `;
 }
 
 // --- Sortable Table ---
@@ -1231,6 +1508,7 @@ function openBulkEditDialog(cards, title = null, defaultMode = 'batch') {
   $('#bulk-batch-desc').textContent = `Updating ${cards.length} card${cards.length === 1 ? '' : 's'}. Only fields you change below will be modified.`;
 
   $('#be-material').value = '';
+  $('#be-finish').value = '__unchanged__';
   $('#be-pt').value = '';
   $('#be-sleeve').value = '';
   $('#be-holder').value = '';
@@ -1240,6 +1518,7 @@ function openBulkEditDialog(cards, title = null, defaultMode = 'batch') {
   $('#be-pc').value = '';
   $('#be-trade').value = '';
   $('#be-plate').value = '';
+  $('#be-fav').value = '';
   $('#be-reapply-rules').checked = false;
 
   renderBulkLinesTable(cards);
@@ -1262,52 +1541,95 @@ function renderReleaseChecklistHtml(s, showGaps, isNested) {
 
   const famDef = findProductFamily(s.set_name);
   const memberDef = famDef?.members.find((m) => m.name.toLowerCase() === String(s.set_name || '').toLowerCase());
-  const rangeStart = memberDef?.range ? memberDef.range[0] : 1;
+  const rangeKey = `${s.season}||${s.set_name}`;
+  const customRange = s.custom_range || state.settings?.set_ranges?.[rangeKey] || null;
+  const rangeStart = customRange?.start ? Number(customRange.start) : memberDef?.range ? memberDef.range[0] : 1;
   const maxOwned = s.max_card_num || 0;
-  const rangeEnd = memberDef?.range ? Math.max(memberDef.range[1], maxOwned) : Math.min(maxOwned, 500);
+  const defaultEnd = memberDef?.range ? Math.max(memberDef.range[1], maxOwned) : Math.min(maxOwned, 500);
+  const rangeEnd = customRange?.end ? Number(customRange.end) : defaultEnd;
 
-  const tiles = [];
-  if (showGaps && rangeEnd >= rangeStart && byNum.size > 0 && rangeEnd - rangeStart <= 500) {
-    for (let n = rangeStart; n <= rangeEnd; n++) {
-      const card = byNum.get(n);
+  const totalSlots = rangeEnd >= rangeStart ? rangeEnd - rangeStart + 1 : 0;
+  const pct = totalSlots > 0 ? Math.min(100, Math.round((byNum.size / totalSlots) * 100)) : null;
+
+  const isGalleryMode = state.setsMode === 'gallery';
+  const itemsHtml = [];
+
+  const renderSlot = (n, card) => {
+    if (isGalleryMode) {
       if (card) {
-        const cls = card.qty > 1 ? 'is-dupe' : 'is-owned';
-        tiles.push(`
-          <button type="button" class="checklist-tile ${cls}" data-tile-inc="${card.id}"
-            title="#${n} ${escapeHtml(card.player)} (Owned ×${card.qty}) — Click for +1">
-            <span>#${n}</span><span class="tile-qty">×${card.qty}</span>
-          </button>
-        `);
-      } else {
-        tiles.push(`
-          <button type="button" class="checklist-tile is-missing"
-            data-tile-missing="${n}" data-season="${escapeHtml(s.season)}" data-set="${escapeHtml(s.set_name)}"
-            title="Missing #${n} — Click to add">
-            <span>#${n}</span>
-          </button>
-        `);
+        return `
+          <div class="set-slot-card${card.qty > 1 ? ' is-dupe' : ''}">
+            ${buildPhotoFrameHtml(card)}
+            <div><strong>#${n}</strong> ${escapeHtml(card.player)}</div>
+            <div class="set-variant">${escapeHtml(card.variant || 'Base')} · ×${card.qty}</div>
+            <div class="row-actions">
+              <button type="button" class="btn btn-sm btn-secondary" data-tile-inc="${card.id}">+1</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-edit-id="${card.id}">Edit</button>
+            </div>
+          </div>
+        `;
       }
+      return `
+        <button type="button" class="set-slot-blank"
+          data-tile-missing="${n}" data-season="${escapeHtml(s.season)}" data-set="${escapeHtml(s.set_name)}"
+          title="Missing #${n} — Click to log in Quick Entry">
+          <span>#${n}</span>
+          <span style="font-size:0.7rem;font-weight:500;">Missing · + Add</span>
+        </button>
+      `;
     }
-  } else {
-    for (const [n, card] of byNum.entries()) {
+
+    if (card) {
       const cls = card.qty > 1 ? 'is-dupe' : 'is-owned';
-      tiles.push(`
+      return `
         <button type="button" class="checklist-tile ${cls}" data-tile-inc="${card.id}"
           title="#${n} ${escapeHtml(card.player)} (Owned ×${card.qty}) — Click for +1">
           <span>#${n}</span><span class="tile-qty">×${card.qty}</span>
         </button>
-      `);
+      `;
+    }
+    return `
+      <button type="button" class="checklist-tile is-missing"
+        data-tile-missing="${n}" data-season="${escapeHtml(s.season)}" data-set="${escapeHtml(s.set_name)}"
+        title="Missing #${n} — Click to add">
+        <span>#${n}</span>
+      </button>
+    `;
+  };
+
+  const maxRenderedSlots = isGalleryMode ? 350 : 600;
+  if (showGaps && rangeEnd >= rangeStart && rangeEnd - rangeStart <= maxRenderedSlots) {
+    for (let n = rangeStart; n <= rangeEnd; n++) {
+      itemsHtml.push(renderSlot(n, byNum.get(n) || null));
+    }
+  } else {
+    for (const [n, card] of byNum.entries()) {
+      itemsHtml.push(renderSlot(n, card));
     }
   }
 
   for (const c of nonNumeric) {
-    const cls = c.qty > 1 ? 'is-dupe' : 'is-owned';
-    tiles.push(`
-      <button type="button" class="checklist-tile ${cls}" data-tile-inc="${c.id}"
-        title="${escapeHtml(c.card_number || c.player)} (Owned ×${c.qty}) — Click for +1">
-        <span>${escapeHtml(c.card_number || c.player.slice(0, 5))}</span><span class="tile-qty">×${c.qty}</span>
-      </button>
-    `);
+    if (isGalleryMode) {
+      itemsHtml.push(`
+        <div class="set-slot-card${c.qty > 1 ? ' is-dupe' : ''}">
+          ${buildPhotoFrameHtml(c)}
+          <div><strong>${escapeHtml(c.card_number || '—')}</strong> ${escapeHtml(c.player)}</div>
+          <div class="set-variant">${escapeHtml(c.variant || 'Base')} · ×${c.qty}</div>
+          <div class="row-actions">
+            <button type="button" class="btn btn-sm btn-secondary" data-tile-inc="${c.id}">+1</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-edit-id="${c.id}">Edit</button>
+          </div>
+        </div>
+      `);
+    } else {
+      const cls = c.qty > 1 ? 'is-dupe' : 'is-owned';
+      itemsHtml.push(`
+        <button type="button" class="checklist-tile ${cls}" data-tile-inc="${c.id}"
+          title="${escapeHtml(c.card_number || c.player)} (Owned ×${c.qty}) — Click for +1">
+          <span>${escapeHtml(c.card_number || c.player.slice(0, 5))}</span><span class="tile-qty">×${c.qty}</span>
+        </button>
+      `);
+    }
   }
 
   const title = isNested
@@ -1322,16 +1644,25 @@ function renderReleaseChecklistHtml(s, showGaps, isNested) {
           <div class="set-card-meta">
             <span><strong>${s.unique_cards}</strong> unique</span>
             <span><strong>${s.total_cards}</strong> total</span>
+            ${pct !== null ? `<span class="badge badge-pc">${byNum.size}/${totalSlots} (${pct}%)</span>` : ''}
             ${s.extra_copies > 0 ? `<span class="badge badge-dupe">+${s.extra_copies} extras</span>` : ''}
             ${s.rookies > 0 ? `<span class="badge badge-rc">${s.rookies} RC</span>` : ''}
             ${s.plates > 0 ? `<span class="badge badge-plate-cyan">${s.plates} Plate</span>` : ''}
           </div>
         </div>
         <div class="set-card-actions">
+          <label class="set-range-form" title="Manually set the ending card number of this checklist (saved automatically)">
+            <span>End #</span>
+            <input type="number" min="1" max="2000" value="${rangeEnd || ''}" placeholder="250"
+              data-set-end-key="${escapeHtml(rangeKey)}" data-set-start="${rangeStart}">
+          </label>
+          <button type="button" class="btn btn-sm btn-secondary" data-compare-set="${escapeHtml(s.set_name)}" title="Compare this set across seasons">
+            Compare Years
+          </button>
           <button type="button" class="btn btn-sm btn-primary"
             data-bulk-edit-set-season="${escapeHtml(s.season)}"
             data-bulk-edit-set-name="${escapeHtml(s.set_name)}">
-            Bulk Edit Set
+            Bulk Edit
           </button>
           <button type="button" class="btn btn-sm btn-secondary"
             data-use-set-season="${escapeHtml(s.season)}"
@@ -1345,9 +1676,81 @@ function renderReleaseChecklistHtml(s, showGaps, isNested) {
           </button>
         </div>
       </div>
-      <div class="checklist-tiles">${tiles.join('')}</div>
+      <div class="${isGalleryMode ? 'set-gallery-grid' : 'checklist-tiles'}">${itemsHtml.join('')}</div>
     </div>
   `;
+}
+
+// --- Compare Same Set Over Years ---
+async function openCompareYearsDialog(preselectSet = '') {
+  const sets = state.summary?.facets?.sets || [];
+  const fams = state.summary?.facets?.set_families || [];
+  const select = $('#cmp-set-select');
+  const opts = [];
+  if (sets.length) {
+    opts.push('<optgroup label="Exact Sets">' + sets.map((s) => `<option value="set:${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('') + '</optgroup>');
+  }
+  if (fams.length) {
+    opts.push('<optgroup label="Product Lines (All Releases)">' + fams.map((f) => `<option value="fam:${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('') + '</optgroup>');
+  }
+  select.innerHTML = opts.join('') || '<option value="">No sets logged yet</option>';
+
+  if (preselectSet && sets.includes(preselectSet)) {
+    select.value = `set:${preselectSet}`;
+  } else if (preselectSet && fams.includes(preselectSet)) {
+    select.value = `fam:${preselectSet}`;
+  }
+  $('#compare-dialog').showModal();
+  await renderCompareYears();
+}
+
+async function renderCompareYears() {
+  const val = $('#cmp-set-select').value;
+  const lanes = $('#compare-lanes');
+  if (!val) {
+    lanes.innerHTML = '<p class="muted">Log cards in a set across one or more seasons to compare them side-by-side here.</p>';
+    return;
+  }
+  const params = val.startsWith('fam:')
+    ? `set_family=${encodeURIComponent(val.slice(4))}`
+    : `set_name=${encodeURIComponent(val.slice(4))}`;
+  const data = await api(`/api/compare-years?${params}`);
+  if (!data.seasons.length) {
+    lanes.innerHTML = '<p class="muted">No cards found for that selection.</p>';
+    return;
+  }
+
+  lanes.innerHTML = data.seasons
+    .map(
+      (yr) => `
+      <div class="compare-year-col">
+        <div>
+          <h3>${escapeHtml(yr.season)}</h3>
+          <div class="set-variant">${yr.total_unique} card${yr.total_unique === 1 ? '' : 's'} · ${yr.with_photos} photo${yr.with_photos === 1 ? '' : 's'}</div>
+          <div class="tag-row" style="margin-top:0.25rem;">
+            ${yr.pts.map((p) => `<span class="pt-pill">${escapeHtml(p)}</span>`).join('')}
+            ${yr.materials.map((m) => `<span class="badge badge-neutral">${escapeHtml(m)}</span>`).join('')}
+            ${yr.finishes.map((f) => `<span class="badge badge-trade">${escapeHtml(f)}</span>`).join('')}
+          </div>
+        </div>
+        <div class="compare-card-stack">
+          ${yr.cards
+            .slice(0, 8)
+            .map(
+              (c) => `
+            <div class="set-slot-card">
+              ${buildPhotoFrameHtml(c, state.compareSide)}
+              <div><strong>${c.card_number ? '#' + escapeHtml(c.card_number) + ' ' : ''}</strong>${escapeHtml(c.player)}</div>
+              <div class="set-variant">${escapeHtml([c.subset, c.variant !== 'Base' ? c.variant : ''].filter(Boolean).join(' · ') || 'Base')}</div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+    `
+    )
+    .join('');
 }
 
 // --- Sets & Checklists (Nested Product Family -> Releases) ---
@@ -1657,6 +2060,11 @@ function resetCardFieldsAfterAdd() {
   $('#in-team').value = '';
   $('#in-variant').value = 'Base';
   $('#in-qty').value = '1';
+  $('#in-finish').value = '';
+  $('#in-patch-type').value = '';
+  $('#in-sig-variation').value = '';
+  $('#in-patch-wrap').hidden = true;
+  $('#in-sig-wrap').hidden = true;
   $('#in-sleeve').value = 'Auto';
   $('#in-holder').value = 'Auto';
   $('#in-target-protection').value = '';
@@ -1665,7 +2073,7 @@ function resetCardFieldsAfterAdd() {
   $('#in-value').value = '';
   $('#in-plate-color').value = '';
   $('#in-plate-color-wrap').hidden = true;
-  for (const id of ['#in-rookie', '#in-auto', '#in-mem', '#in-plate', '#in-insert', '#in-pc', '#in-trade']) {
+  for (const id of ['#in-rookie', '#in-auto', '#in-mem', '#in-plate', '#in-insert', '#in-pc', '#in-trade', '#in-fav', '#in-sentimental', '#in-blah']) {
     $(id).checked = false;
   }
   state.matches = [];
@@ -1715,6 +2123,9 @@ async function handleIntakeSubmit(e) {
     team: $('#in-team').value.trim(),
     variant: $('#in-variant').value.trim() || 'Base',
     material: $('#in-material').value,
+    finish: $('#in-finish').value,
+    patch_type: $('#in-patch-type').value.trim(),
+    sig_variation: $('#in-sig-variation').value.trim(),
     thickness_pt: $('#in-pt').value,
     sleeve: $('#in-sleeve').value,
     holder: $('#in-holder').value,
@@ -1733,6 +2144,9 @@ async function handleIntakeSubmit(e) {
     is_insert: $('#in-insert').checked ? 1 : 0,
     is_pc: $('#in-pc').checked ? 1 : 0,
     for_trade: $('#in-trade').checked ? 1 : 0,
+    is_fav: $('#in-fav').checked ? 1 : 0,
+    is_sentimental: $('#in-sentimental').checked ? 1 : 0,
+    is_blah: $('#in-blah').checked ? 1 : 0,
     mergeIfExists: true
   };
 
@@ -1791,6 +2205,9 @@ function populateAndShowEdit(c) {
   $('#ed-format').value = c.card_format || 'Single';
   $('#ed-variant').value = c.variant || 'Base';
   $('#ed-material').value = c.material || 'Standard';
+  $('#ed-finish').value = c.finish || '';
+  $('#ed-patch-type').value = c.patch_type || '';
+  $('#ed-sig-variation').value = c.sig_variation || '';
   $('#ed-pt').value = String(c.thickness_pt || 35);
   $('#ed-plate-color').value = c.plate_color || '';
   $('#ed-sleeve').value = c.sleeve || 'Inner Sleeve';
@@ -1810,6 +2227,9 @@ function populateAndShowEdit(c) {
   $('#ed-insert').checked = Boolean(c.is_insert);
   $('#ed-pc').checked = Boolean(c.is_pc);
   $('#ed-trade').checked = Boolean(c.for_trade);
+  $('#ed-fav').checked = Boolean(c.is_fav);
+  $('#ed-sentimental').checked = Boolean(c.is_sentimental);
+  $('#ed-blah').checked = Boolean(c.is_blah);
   $('#btn-ed-split').hidden = (c.qty || 1) <= 1;
 
   renderEditPhotoPreview('front', c.photo_front);
@@ -1945,7 +2365,7 @@ function wireEvents() {
     $('#in-number').focus();
   });
 
-  // Plate 1/1 toggle reveals CMYK selector & defaults 1/1
+  // Plate / Patch / Sig contextual inputs
   $('#in-plate').addEventListener('change', (e) => {
     $('#in-plate-color-wrap').hidden = !e.target.checked;
     if (e.target.checked) {
@@ -1953,6 +2373,68 @@ function wireEvents() {
       if (!$('#in-material').value) $('#in-material').value = 'Printing Plate';
     }
     updateIntakeLiveHints();
+  });
+  $('#in-mem').addEventListener('change', (e) => {
+    $('#in-patch-wrap').hidden = !e.target.checked;
+  });
+  $('#in-auto').addEventListener('change', (e) => {
+    $('#in-sig-wrap').hidden = !e.target.checked;
+  });
+
+  // Global delegated handlers for Vibe Toggles, Front/Back Flip, and Quick Photo Upload
+  document.addEventListener('click', async (e) => {
+    const flagBtn = e.target.closest('[data-toggle-flag]');
+    if (flagBtn) {
+      const id = Number(flagBtn.dataset.id);
+      const field = flagBtn.dataset.toggleFlag;
+      const existing = state.cardsById.get(id);
+      const nextVal = existing ? (existing[field] ? 0 : 1) : 1;
+      await api(`/api/cards/${id}/flags`, { method: 'POST', body: { [field]: nextVal } });
+      await refreshAll();
+      return;
+    }
+
+    const flipBtn = e.target.closest('[data-flip-card]');
+    if (flipBtn) {
+      const id = Number(flipBtn.dataset.flipCard);
+      if (state.flippedCardIds.has(id)) state.flippedCardIds.delete(id);
+      else state.flippedCardIds.add(id);
+      if (state.activeTab === 'sets') await loadSetsView();
+      else if (uiPrefs.layout === 'grid') renderBinderGrid(state.cards);
+      else if (uiPrefs.layout === 'filmstrip') renderFilmstripView(state.cards);
+      return;
+    }
+
+    const photoBtn = e.target.closest('[data-quick-photo-id]');
+    if (photoBtn) {
+      state.quickPhotoTarget = {
+        id: Number(photoBtn.dataset.quickPhotoId),
+        side: photoBtn.dataset.quickPhotoSide || 'front'
+      };
+      $('#quick-photo-file').click();
+    }
+  });
+
+  $('#quick-photo-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !state.quickPhotoTarget) return;
+    const { id, side } = state.quickPhotoTarget;
+    state.quickPhotoTarget = null;
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      await api(`/api/cards/${id}/photo`, { method: 'POST', body: { side, dataUrl } });
+      await refreshAll();
+      if ($('#compare-dialog').open) await renderCompareYears();
+      showToast(`Saved ${side} photo!`);
+    } catch (err) {
+      showToast(`Photo upload failed: ${err.message}`);
+    }
   });
 
   $('#in-player').addEventListener('change', () => {
@@ -2193,6 +2675,42 @@ function wireEvents() {
   };
   $('#cards-tbody').addEventListener('click', handleCardActionClick);
   $('#cards-grid-view').addEventListener('click', handleCardActionClick);
+  $('#filmstrip-info').addEventListener('click', handleCardActionClick);
+
+  // Horizontal Showcase navigation
+  const selectFilmstripIndex = (idx) => {
+    if (!state.cards.length) return;
+    const clamped = (idx + state.cards.length) % state.cards.length;
+    state.filmstripSelectedId = state.cards[clamped].id;
+    renderFilmstripView(state.cards);
+    const activeEl = $(`#filmstrip-track [data-film-select="${state.filmstripSelectedId}"]`);
+    activeEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+  };
+
+  $('#filmstrip-track').addEventListener('click', (e) => {
+    const cardBtn = e.target.closest('[data-film-select]');
+    if (!cardBtn) return;
+    state.filmstripSelectedId = Number(cardBtn.dataset.filmSelect);
+    renderFilmstripView(state.cards);
+  });
+
+  $('#btn-film-prev').addEventListener('click', () => {
+    const idx = state.cards.findIndex((c) => c.id === state.filmstripSelectedId);
+    selectFilmstripIndex(idx <= 0 ? state.cards.length - 1 : idx - 1);
+  });
+  $('#btn-film-next').addEventListener('click', () => {
+    const idx = state.cards.findIndex((c) => c.id === state.filmstripSelectedId);
+    selectFilmstripIndex(idx + 1);
+  });
+  $('#filmstrip-track').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      $('#btn-film-prev').click();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      $('#btn-film-next').click();
+    }
+  });
 
   $('#cards-tbody').addEventListener('change', (e) => {
     const cb = e.target.closest('.row-select');
@@ -2278,6 +2796,7 @@ function wireEvents() {
     const ids = state.bulkEditCards.map((c) => c.id);
     const patch = {};
     if ($('#be-material').value) patch.material = $('#be-material').value;
+    if ($('#be-finish').value !== '__unchanged__') patch.finish = $('#be-finish').value;
     if ($('#be-pt').value) patch.thickness_pt = Number($('#be-pt').value);
     if ($('#be-sleeve').value) patch.sleeve = $('#be-sleeve').value;
     if ($('#be-holder').value) patch.holder = $('#be-holder').value;
@@ -2289,6 +2808,11 @@ function wireEvents() {
     if ($('#be-pc').value !== '') patch.is_pc = Number($('#be-pc').value);
     if ($('#be-trade').value !== '') patch.for_trade = Number($('#be-trade').value);
     if ($('#be-plate').value !== '') patch.is_plate = Number($('#be-plate').value);
+    const favMode = $('#be-fav').value;
+    if (favMode === 'fav:1') patch.is_fav = 1;
+    else if (favMode === 'fav:0') patch.is_fav = 0;
+    else if (favMode === 'sent:1') patch.is_sentimental = 1;
+    else if (favMode === 'blah:1') patch.is_blah = 1;
     if ($('#be-reapply-rules').checked) patch.apply_auto_rules = true;
 
     if (!Object.keys(patch).length) {
@@ -2342,6 +2866,9 @@ function wireEvents() {
       card_format: $('#ed-format').value,
       variant: $('#ed-variant').value.trim() || 'Base',
       material: $('#ed-material').value,
+      finish: $('#ed-finish').value,
+      patch_type: $('#ed-patch-type').value.trim(),
+      sig_variation: $('#ed-sig-variation').value.trim(),
       thickness_pt: Number($('#ed-pt').value) || 35,
       plate_color: $('#ed-plate').checked ? $('#ed-plate-color').value : '',
       sleeve: $('#ed-sleeve').value,
@@ -2360,7 +2887,10 @@ function wireEvents() {
       is_plate: $('#ed-plate').checked ? 1 : 0,
       is_insert: $('#ed-insert').checked ? 1 : 0,
       is_pc: $('#ed-pc').checked ? 1 : 0,
-      for_trade: $('#ed-trade').checked ? 1 : 0
+      for_trade: $('#ed-trade').checked ? 1 : 0,
+      is_fav: $('#ed-fav').checked ? 1 : 0,
+      is_sentimental: $('#ed-sentimental').checked ? 1 : 0,
+      is_blah: $('#ed-blah').checked ? 1 : 0
     };
     try {
       await api(`/api/cards/${id}`, { method: 'PATCH', body: payload });
@@ -2413,13 +2943,81 @@ function wireEvents() {
   // Dupes copy trade list
   $('#btn-copy-trade-list').addEventListener('click', copyTradeList);
 
-  // Sets checklist & Bulk Edit Set
+  // Save new reusable Sig Variation
+  $('#btn-save-sig-var').addEventListener('click', async () => {
+    const val = $('#ed-sig-variation').value.trim();
+    if (!val) {
+      $('#ed-sig-variation').focus();
+      return;
+    }
+    const next = [...new Set([...(state.settings.sig_variations || DEFAULT_SIG_VARIATIONS), val])];
+    const { settings } = await api('/api/settings', { method: 'PUT', body: { sig_variations: next } });
+    state.settings = settings;
+    $('#dl-sig-variations').innerHTML = settings.sig_variations.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
+    showToast(`Saved "${val}" to your Sig Variations list!`);
+  });
+
+  // Sets checklist mode toggle (Number Tiles vs Gallery Set View), Compare Years, & manual End #
+  for (const btn of $$('[data-sets-mode]')) {
+    btn.addEventListener('click', () => {
+      state.setsMode = btn.dataset.setsMode;
+      for (const b of $$('[data-sets-mode]')) {
+        const active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', String(active));
+      }
+      loadSetsView();
+    });
+  }
+
+  $('#btn-open-compare-years').addEventListener('click', () => openCompareYearsDialog());
+  $('#cmp-set-select').addEventListener('change', renderCompareYears);
+  for (const btn of $$('[data-cmp-side]')) {
+    btn.addEventListener('click', () => {
+      state.compareSide = btn.dataset.cmpSide;
+      for (const b of $$('[data-cmp-side]')) {
+        const active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', String(active));
+      }
+      renderCompareYears();
+    });
+  }
+
   $('#sets-show-gaps').addEventListener('change', (e) => {
     state.showSetGaps = e.target.checked;
     loadSetsView();
   });
 
+  $('#sets-grid').addEventListener('change', async (e) => {
+    const endInput = e.target.closest('[data-set-end-key]');
+    if (!endInput) return;
+    const key = endInput.dataset.setEndKey;
+    const start = Number.parseInt(endInput.dataset.setStart || '1', 10) || 1;
+    const end = Number.parseInt(endInput.value, 10);
+    const set_ranges = { ...(state.settings.set_ranges || {}) };
+    if (Number.isFinite(end) && end >= start) {
+      set_ranges[key] = { start, end };
+    } else {
+      delete set_ranges[key];
+    }
+    const { settings } = await api('/api/settings', { method: 'PUT', body: { set_ranges } });
+    state.settings = settings;
+    await loadSetsView();
+    showToast(Number.isFinite(end) ? `Set checklist end saved at #${end}.` : 'Cleared custom set end.');
+  });
+
   $('#sets-grid').addEventListener('click', async (e) => {
+    const cmpBtn = e.target.closest('[data-compare-set]');
+    if (cmpBtn) {
+      await openCompareYearsDialog(cmpBtn.dataset.compareSet);
+      return;
+    }
+    const editBtn = e.target.closest('[data-edit-id]');
+    if (editBtn) {
+      openEditDialog(Number(editBtn.dataset.editId));
+      return;
+    }
     const bulkFamBtn = e.target.closest('[data-bulk-edit-family-name]');
     if (bulkFamBtn) {
       const season = bulkFamBtn.dataset.bulkEditFamilySeason || '';

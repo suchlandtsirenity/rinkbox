@@ -393,6 +393,46 @@ export function parseLegacyProtection(prot, fallbackSleeve = 'Inner Sleeve') {
   return { sleeve: raw, holder: 'None' };
 }
 
+export const CARD_FINISHES = [
+  'None / Matte',
+  'Glossy',
+  'Foil',
+  'Holo / Rainbow Foil',
+  'Refractor / Prizm',
+  'Gold Foil',
+  'Silver Foil',
+  'Cracked Ice / Shimmer',
+  'Etched / Textured',
+  'Die-Cut',
+  'Clear / Translucent',
+  'Lenticular'
+];
+
+export const PATCH_TYPES = [
+  '1-Color / Solo',
+  '2-Color Patch',
+  '3-Color Patch',
+  '4+ Color / Logo Patch',
+  'Jersey Swatch',
+  'Laundry Tag',
+  'Fight Strap',
+  'Stick / Tape',
+  'Glove / Pad',
+  'Net / Puck',
+  'Manufactured Patch'
+];
+
+export const DEFAULT_SIG_VARIATIONS = [
+  'On-Card Auto',
+  'Sticker Auto',
+  'Full Sig + Jersey #',
+  'No Jersey #',
+  'Pre-NHL / Junior Sig',
+  'Short / Initials Sig',
+  'Inscribed',
+  'Red / Special Ink'
+];
+
 export const PLATE_COLORS = ['Cyan', 'Magenta', 'Yellow', 'Black'];
 
 export const CARD_FORMATS = ['Single', 'Dual', 'Triple', 'Quad', 'Multi', 'Booklet'];
@@ -435,6 +475,8 @@ export const DEFAULT_SETTINGS = {
   ],
   pinned_pcs: [],
   supplies: {},
+  sig_variations: [...DEFAULT_SIG_VARIATIONS],
+  set_ranges: {},
   set_stock_memory: {
     'upper deck allure': { material: 'Chrome', thickness_pt: 55 },
     'o-pee-chee platinum': { material: 'Chrome', thickness_pt: 55 },

@@ -137,6 +137,17 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
         return sendJson(res, 200, store.getSetsOverview());
       }
 
+      if (pathname === '/api/compare-years' && method === 'GET') {
+        return sendJson(
+          res,
+          200,
+          store.compareSetOverYears({
+            set_name: searchParams.get('set_name') || '',
+            set_family: searchParams.get('set_family') || ''
+          })
+        );
+      }
+
       if (pathname === '/api/pc' && method === 'GET') {
         const player = searchParams.get('player') || '';
         return sendJson(res, 200, store.getPlayerPc(player));
@@ -230,6 +241,15 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
         const result = store.adjustQty(id, delta, { allowDelete: Boolean(body.allowDelete) });
         if (!result) return sendError(res, 404, 'Card not found.');
         return sendJson(res, 200, result);
+      }
+
+      const flagsMatch = pathname.match(/^\/api\/cards\/(\d+)\/flags$/);
+      if (flagsMatch && method === 'POST') {
+        const id = Number(flagsMatch[1]);
+        const body = await readJson(req);
+        const card = store.toggleCardFlags(id, body);
+        if (!card) return sendError(res, 404, 'Card not found.');
+        return sendJson(res, 200, { card });
       }
 
       const splitMatch = pathname.match(/^\/api\/cards\/(\d+)\/split$/);
