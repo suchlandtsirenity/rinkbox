@@ -639,6 +639,109 @@ export function evaluateProtectionRules(card, settings = DEFAULT_SETTINGS) {
   };
 }
 
+export const CARD_STATUSES = ['Owned', 'Incoming', 'Want'];
+
+export const SURFACE_FLAWS = [
+  'Soft corner',
+  'Print line',
+  'Roller mark',
+  'Chrome curl',
+  'Off-center',
+  'Chipped edge',
+  'Surface scratch',
+  'Dimple / Indentation'
+];
+
+export const GRADING_SERVICES = ['PSA', 'BGS', 'TAG', 'KSA', 'SGC', 'CGC'];
+
+export const ACQUISITION_SOURCES = [
+  'Hobby Box',
+  'Retail Blaster',
+  'eBay',
+  'COMC',
+  'LCS',
+  'Trade',
+  'Gift',
+  'Card Show',
+  'Break',
+  'ePack'
+];
+
+export const RAINBOW_PRESETS = [
+  {
+    id: 'opc-platinum',
+    label: 'O-Pee-Chee Platinum',
+    parallels: [
+      'Base',
+      'Rainbow',
+      'Sunset',
+      'Matte Pink',
+      'Violet Pixels',
+      'Red Prism /199',
+      'Arctic Freeze /99',
+      'Cosmic /65',
+      'Seismic Gold /50',
+      'Orange Checkers /25',
+      'Emerald Surge /10',
+      'Golden Treasures 1/1'
+    ]
+  },
+  {
+    id: 'ud-series',
+    label: 'Upper Deck Series (Base / YG)',
+    parallels: [
+      'Base',
+      'Young Guns',
+      'UD Canvas',
+      'Clear Cut',
+      'Outburst Silver',
+      'Exclusives /100',
+      'Outburst Red /25',
+      'High Gloss /10',
+      'Outburst Gold 1/1'
+    ]
+  },
+  {
+    id: 'allure',
+    label: 'Upper Deck Allure',
+    parallels: [
+      'Base',
+      'Black Rainbow',
+      'Red Rainbow',
+      'Orange Slice',
+      'Confetti',
+      'Blue Line /35',
+      'Purple Diamond /10',
+      'Golden Treasures 1/1'
+    ]
+  },
+  {
+    id: 'sp-authentic',
+    label: 'SP Authentic',
+    parallels: [
+      'Base',
+      'Limited Red',
+      'Future Watch /999',
+      'Future Watch Auto /999',
+      'Future Watch Patch Auto /100',
+      'Black 1/1'
+    ]
+  },
+  {
+    id: 'artifacts',
+    label: 'Upper Deck Artifacts',
+    parallels: [
+      'Base',
+      'Ruby /499',
+      'Emerald /99',
+      'Aqua /45',
+      'Purple /20',
+      'Black Auto /5',
+      'Black 1/1'
+    ]
+  }
+];
+
 export function generateSeasons(startYear = 1951, endYear = 2026) {
   const seasons = [];
   for (let y = endYear; y >= startYear; y--) {

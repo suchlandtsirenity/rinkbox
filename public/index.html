@@ -15,6 +15,8 @@
       if (ui.styleSystem) root.dataset.style = ui.styleSystem;
       if (ui.density) root.dataset.density = ui.density;
       if (ui.corners) root.dataset.corners = ui.corners;
+      if (ui.styleQuirks !== false) root.dataset.quirks = '1';
+      if (ui.financeMode) root.dataset.finance = '1';
       if (ui.customColors && typeof ui.customColors === 'object') {
         Object.keys(ui.customColors).forEach(function (k) {
           if (ui.customColors[k]) root.style.setProperty(k, ui.customColors[k]);
@@ -66,6 +68,12 @@
       </dl>
 
       <div class="header-actions">
+        <button type="button" class="btn btn-secondary" id="btn-open-cmdk" title="Command Palette & Speed HUD (Ctrl+K)">
+          ⌘K Jump
+        </button>
+        <button type="button" class="btn btn-secondary" id="btn-open-wrapped" title="Collection Wrapped Stats & Binder Roulette">
+          Stats &amp; Roulette
+        </button>
         <button type="button" class="btn btn-secondary" id="btn-open-pt-gauge" title="True-scale on-screen card thickness visualizer">
           pt Gauge
         </button>
@@ -246,6 +254,18 @@
               </select>
             </label>
             <label class="inline-mini-field">
+              <span>Status</span>
+              <select id="in-status" name="status">
+                <option value="Owned">Owned</option>
+                <option value="Incoming">Incoming (Mail)</option>
+                <option value="Want">Want List</option>
+              </select>
+            </label>
+            <label class="inline-mini-field" id="in-mail-wrap" hidden>
+              <span>Mail / Note</span>
+              <input id="in-mail-note" name="mail_note" placeholder="COMC / eBay / Canada Post" style="inline-size:150px">
+            </label>
+            <label class="inline-mini-field">
               <span>Serial #</span>
               <input id="in-serial" name="serial_number" placeholder="42/99">
             </label>
@@ -256,6 +276,14 @@
             <label class="inline-mini-field">
               <span>Est. $</span>
               <input id="in-value" name="est_value" type="number" step="0.01" min="0" placeholder="0.00">
+            </label>
+            <label class="inline-mini-field finance-only">
+              <span>Paid $</span>
+              <input id="in-paid" name="paid_price" type="number" step="0.01" min="0" placeholder="0.00">
+            </label>
+            <label class="inline-mini-field finance-only">
+              <span>Source</span>
+              <input id="in-source" name="source" list="dl-sources" placeholder="eBay / LCS / Box" style="inline-size:115px">
             </label>
           </div>
         </div>
@@ -284,6 +312,9 @@
         <button type="button" role="tab" id="tab-pc" aria-selected="false" aria-controls="panel-pc" class="view-tab" data-tab="pc">
           PC &amp; Supplies <span class="tab-badge" id="tab-badge-needs">0</span>
         </button>
+        <button type="button" role="tab" id="tab-binders" aria-selected="false" aria-controls="panel-binders" class="view-tab" data-tab="binders">
+          Binders &amp; Boxes <span class="tab-badge" id="tab-badge-binders">0</span>
+        </button>
       </div>
     </div>
 
@@ -305,7 +336,8 @@
           </div>
         </div>
         <div class="dupes-banner-actions">
-          <button type="button" class="btn btn-primary" id="btn-copy-trade-list">Copy Trade List</button>
+          <button type="button" class="btn btn-primary" id="btn-open-trade-builder">Trade / Sale Builder...</button>
+          <button type="button" class="btn btn-secondary" id="btn-copy-trade-list">Copy Trade List</button>
           <a href="/api/export/csv?dupes=1" class="btn btn-secondary" download>Export Dupes CSV</a>
         </div>
       </div>
@@ -319,6 +351,8 @@
 
         <div class="filter-pills" id="quick-filter-pills" role="group" aria-label="Quick filters">
           <button type="button" class="filter-pill is-active" data-view="all">All</button>
+          <button type="button" class="filter-pill" data-view="incoming">✉ Incoming <span id="pill-incoming-count"></span></button>
+          <button type="button" class="filter-pill" data-view="want">☆ Want List <span id="pill-want-count"></span></button>
           <button type="button" class="filter-pill" data-view="fav">♥ Favourites</button>
           <button type="button" class="filter-pill" data-view="sentimental">✦ Sentimental</button>
           <button type="button" class="filter-pill" data-view="blah">~ Blah</button>
@@ -327,6 +361,7 @@
           <button type="button" class="filter-pill" data-view="hits">Hits</button>
           <button type="button" class="filter-pill" data-view="plates">Plates 1/1</button>
           <button type="button" class="filter-pill" data-view="multi">Multi-Player</button>
+          <button type="button" class="filter-pill" data-view="grade_candidates">⬡ Grade Prep</button>
           <button type="button" class="filter-pill" data-view="needs_case">Needs Case</button>
           <button type="button" class="filter-pill" data-view="pc">PC</button>
           <button type="button" class="filter-pill" data-view="trade">For Trade</button>
@@ -361,6 +396,8 @@
       <div class="table-meta-bar">
         <p id="results-summary">0 cards</p>
         <div class="meta-bar-right">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-open-inspector" title="Compare any 2 cards side-by-side (great for patches, autos & Not-a-Dupe cards)">Compare 2</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-open-quicksnap" title="Rapid camera / photo snap queue with auto-crop & rotate">Quick-Snap</button>
           <div class="layout-switch" role="group" aria-label="Display layout">
             <button type="button" class="layout-btn is-active" data-layout-mode="table" aria-pressed="true" title="Ledger table view">Table</button>
             <button type="button" class="layout-btn" data-layout-mode="grid" aria-pressed="false" title="Visual card gallery">Gallery</button>
@@ -511,6 +548,106 @@
           <div id="supplies-body" class="supplies-body"></div>
         </div>
       </div>
+
+      <!-- PC Rainbow & Parallel Checklist Builder -->
+      <div class="pc-card-panel" style="margin-top:1rem;">
+        <div class="pc-header-row">
+          <div>
+            <h2>Rainbow &amp; Parallel Checklist Builder</h2>
+            <p class="muted">Track every parallel for a PC card (e.g. Connor Zary OPC Platinum #214) — auto-detects <strong>Owned</strong>, <strong>Incoming</strong>, and <strong>Want List</strong> cards.</p>
+          </div>
+        </div>
+        <form id="rainbow-add-form" class="dialog-grid" style="margin-top:0.4rem;">
+          <div class="field">
+            <label for="rb-player">Player *</label>
+            <input id="rb-player" list="dl-players" placeholder="Connor Zary" required>
+          </div>
+          <div class="field">
+            <label for="rb-season">Season</label>
+            <input id="rb-season" list="dl-seasons" placeholder="2023-24">
+          </div>
+          <div class="field">
+            <label for="rb-set">Set</label>
+            <input id="rb-set" list="dl-sets" placeholder="O-Pee-Chee Platinum">
+          </div>
+          <div class="field">
+            <label for="rb-number">Card #</label>
+            <input id="rb-number" placeholder="214">
+          </div>
+          <div class="field">
+            <label for="rb-preset">Parallel Preset</label>
+            <select id="rb-preset"></select>
+          </div>
+          <div class="field">
+            <label for="rb-custom">Or Custom Parallels (comma-sep.)</label>
+            <input id="rb-custom" placeholder="Base, Rainbow, Gold /50, 1/1">
+          </div>
+          <div class="field" style="align-self:end;">
+            <button type="submit" class="btn btn-primary btn-sm">+ Create Rainbow</button>
+          </div>
+        </form>
+        <div id="rainbows-list" class="rainbows-list"></div>
+      </div>
+    </section>
+
+    <!-- Visual Binder Page Map & Printable Box Labels Panel -->
+    <section id="panel-binders" class="tab-panel is-inactive" role="tabpanel" aria-labelledby="tab-binders">
+      <div class="sets-intro">
+        <div>
+          <h2>Visual Binders &amp; Physical Box Labels</h2>
+          <p>Map cards into exact <strong>3×3 (9-pocket)</strong> or <strong>2×2 (4-pocket)</strong> binder pages with drag-and-drop and wanted placeholders, or print clean divider tabs for your boxes.</p>
+        </div>
+        <div class="sets-intro-controls">
+          <div class="layout-switch" role="group" aria-label="Binders and boxes subview">
+            <button type="button" class="layout-btn is-active" data-binders-mode="map" aria-pressed="true">Binder Page Map</button>
+            <button type="button" class="layout-btn" data-binders-mode="labels" aria-pressed="false">Box / Shelf Labels</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subview 1: Visual Binder Page Map -->
+      <div id="binder-map-view" class="binder-map-view">
+        <div class="binder-toolbar">
+          <div class="binder-select-row">
+            <select id="binder-select" aria-label="Select binder"></select>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-binder-prev-page">‹ Prev Pg</button>
+            <span id="binder-page-indicator" class="binder-page-indicator">Page 1 of 10</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-binder-next-page">Next Pg ›</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-binder-add-page">+ Add Page</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-binder-delete" title="Remove binder layout (never deletes cards)">Delete Binder</button>
+          </div>
+          <form id="binder-create-form" class="binder-create-form">
+            <input id="binder-new-name" placeholder="New binder (e.g. Zary PC Binder)" required>
+            <select id="binder-new-layout" aria-label="Pocket layout">
+              <option value="3x3">3×3 (9-pocket)</option>
+              <option value="2x2">2×2 (4-pocket)</option>
+            </select>
+            <input id="binder-new-pages" type="number" min="1" max="100" value="10" style="inline-size:66px" title="Number of pages">
+            <button type="submit" class="btn btn-primary btn-sm">+ New Binder</button>
+          </form>
+        </div>
+
+        <div class="binder-workspace">
+          <div id="binder-page-stage" class="binder-page-stage"></div>
+          <aside class="binder-drawer">
+            <div class="binder-drawer-head">
+              <strong>Assign Cards to Pockets</strong>
+              <span class="muted">Drag onto a pocket or click a pocket to place</span>
+            </div>
+            <input id="binder-card-search" type="search" placeholder="Filter cards to place...">
+            <div id="binder-unassigned-list" class="binder-unassigned-list"></div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Subview 2: Printable Box / Shelf Labels -->
+      <div id="box-labels-view" class="box-labels-view" hidden>
+        <div class="box-labels-bar">
+          <p class="muted">Every Box / Binder location in your collection gets a short code &amp; summary tab. Click a label to filter to its cards, or print clean cut-out divider labels.</p>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-print-box-labels">Print Box Labels</button>
+        </div>
+        <div id="box-labels-grid" class="box-labels-grid"></div>
+      </div>
     </section>
   </main>
 
@@ -527,6 +664,7 @@
   <datalist id="dl-variants"></datalist>
   <datalist id="dl-patch-types"></datalist>
   <datalist id="dl-sig-variations"></datalist>
+  <datalist id="dl-sources"></datalist>
   <input type="file" id="quick-photo-file" accept="image/png,image/jpeg,image/webp" hidden>
 
   <!-- Guarded Field Values Manager Dialog -->
@@ -995,9 +1133,50 @@
           <input id="ed-location" name="location" list="dl-locations">
         </div>
         <div class="field">
+          <label for="ed-status">Status</label>
+          <select id="ed-status" name="status">
+            <option value="Owned">Owned</option>
+            <option value="Incoming">Incoming (In the Mail)</option>
+            <option value="Want">Want List</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="ed-mail-note">Mail / Want Note</label>
+          <input id="ed-mail-note" name="mail_note" placeholder="e.g. COMC shipment, eBay Canada Post">
+        </div>
+        <div class="field">
           <label for="ed-value">Est. Value ($ each)</label>
           <input id="ed-value" name="est_value" type="number" step="0.01" min="0">
         </div>
+        <div class="field finance-only">
+          <label for="ed-paid">Paid ($ each)</label>
+          <input id="ed-paid" name="paid_price" type="number" step="0.01" min="0">
+        </div>
+        <div class="field finance-only">
+          <label for="ed-source">Acquired From</label>
+          <input id="ed-source" name="source" list="dl-sources" placeholder="Hobby Box, eBay, COMC, Trade...">
+        </div>
+        <div class="field">
+          <label for="ed-grade-service">Grade Prep Target</label>
+          <div class="input-with-btn">
+            <label class="toggle-chip" style="margin:0;"><input type="checkbox" id="ed-grade-candidate"><span>⬡ Grade?</span></label>
+            <select id="ed-grade-service" name="grade_service">
+              <option value="">Any Service</option>
+              <option value="PSA">PSA</option>
+              <option value="BGS">BGS</option>
+              <option value="TAG">TAG</option>
+              <option value="KSA">KSA</option>
+              <option value="SGC">SGC</option>
+              <option value="CGC">CGC</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Surface & Condition Flaws -->
+      <div class="field">
+        <label>Condition &amp; Surface Flaws (for Grading Prep &amp; Memory)</label>
+        <div id="ed-flaws-group" class="chip-group" role="group" aria-label="Surface flaws"></div>
       </div>
 
       <div class="chip-group dialog-chips" role="group" aria-label="Card attributes">
@@ -1043,10 +1222,17 @@
         <textarea id="ed-notes" name="notes" rows="2" placeholder="e.g. sharp corners, 3-color patch, slight Allure curve"></textarea>
       </div>
 
+      <details class="tools-details" id="ed-history-details">
+        <summary>Audit Trail — Last Touched &amp; Move History</summary>
+        <div id="ed-history-list" class="history-list"></div>
+      </details>
+
       <div class="dialog-footer">
         <div class="tools-btn-row">
           <button type="button" class="btn btn-danger" id="btn-ed-delete">Delete</button>
           <button type="button" class="btn btn-secondary" id="btn-ed-split" hidden title="Split 1 copy into its own row (e.g. 1 in a Mag-Touch PC and the rest in Trade Box)">Split 1 Copy</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-ed-compare" title="Compare this card side-by-side with another card">Compare</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-ed-quicksnap" title="Snap & crop photo for this card">Quick-Snap</button>
         </div>
         <div class="dialog-footer-right">
           <button type="button" class="btn btn-secondary" data-close-dialog="edit-dialog">Cancel</button>
@@ -1193,6 +1379,8 @@
           <label class="toggle-chip"><input type="checkbox" id="opt-col-prot" checked><span>Show Protection</span></label>
           <label class="toggle-chip"><input type="checkbox" id="opt-col-box" checked><span>Show Box / Cond.</span></label>
           <label class="toggle-chip"><input type="checkbox" id="opt-auto-hide-header" checked><span>Auto-hide header on scroll</span></label>
+          <label class="toggle-chip"><input type="checkbox" id="opt-style-quirks" checked><span>Style System layout quirks (stickers, rings, slab headers)</span></label>
+          <label class="toggle-chip"><input type="checkbox" id="opt-finance-mode"><span>Finance Mode (Paid $, Source &amp; P/L)</span></label>
         </div>
       </section>
 
@@ -1233,6 +1421,196 @@
     <div class="dialog-footer">
       <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-ui-prefs">Reset Display Defaults</button>
       <button type="button" class="btn btn-secondary" data-close-dialog="tools-dialog">Done</button>
+    </div>
+  </dialog>
+
+  <!-- Side-by-Side Card Inspector ("Spot the Difference") Dialog -->
+  <dialog id="inspector-dialog" class="app-dialog app-dialog-xl" closedby="any" aria-labelledby="inspector-title">
+    <div class="dialog-header">
+      <h2 id="inspector-title">Spot the Difference — Side-by-Side Card Inspector</h2>
+      <button type="button" class="btn-icon" data-close-dialog="inspector-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <div class="inspector-controls">
+        <div class="field">
+          <label for="insp-select-a">Card A</label>
+          <select id="insp-select-a"></select>
+        </div>
+        <div class="field">
+          <label for="insp-select-b">Card B</label>
+          <select id="insp-select-b"></select>
+        </div>
+        <div class="inspector-btn-row">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-insp-flip">Flip Front / Back</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-insp-zoom" aria-pressed="false">Toggle 1.75× Zoom</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-insp-swap">Swap A ↔ B</button>
+        </div>
+      </div>
+      <div id="inspector-stage" class="inspector-stage"></div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">Differences between Card A &amp; Card B are highlighted below automatically.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="inspector-dialog">Done</button>
+    </div>
+  </dialog>
+
+  <!-- Phone / Camera Quick-Snap & Crop Queue Dialog -->
+  <dialog id="quicksnap-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="quicksnap-title">
+    <div class="dialog-header">
+      <h2 id="quicksnap-title">Quick-Snap Photo Queue (Local Camera &amp; Crop)</h2>
+      <button type="button" class="btn-icon" data-close-dialog="quicksnap-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <p class="dialog-help">Great on your phone via <code>npm run start:lan</code> or laptop — snap or pick a card photo, auto-crop to standard <strong>2.5×3.5"</strong> ratio, rotate, and save straight to <code>data/photos/</code>.</p>
+      <div class="dialog-grid">
+        <div class="field field-span-2">
+          <label for="qs-card-select">Target Card</label>
+          <select id="qs-card-select"></select>
+        </div>
+        <div class="field">
+          <label for="qs-side-select">Card Side</label>
+          <select id="qs-side-select">
+            <option value="front">Front</option>
+            <option value="back">Back</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="qs-upload-bar">
+        <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+          Take / Choose Photo
+          <input type="file" id="qs-file-input" accept="image/*" capture="environment" hidden>
+        </label>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-qs-rot-left">↺ Rotate −90°</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-qs-rot-right">↻ Rotate +90°</button>
+        <label class="toggle-chip"><input type="checkbox" id="qs-autocrop" checked><span>Auto-Crop 2.5×3.5 Card</span></label>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-qs-next-missing" title="Jump to next card without a front photo">Next Missing Photo →</button>
+      </div>
+
+      <div class="qs-canvas-wrap">
+        <canvas id="qs-canvas" width="500" height="700" aria-label="Card photo preview"></canvas>
+        <p id="qs-empty-hint" class="muted">Pick or snap a photo above to preview, rotate &amp; crop.</p>
+      </div>
+    </div>
+    <div class="dialog-footer">
+      <span id="qs-status" class="muted"></span>
+      <div class="dialog-footer-right">
+        <button type="button" class="btn btn-secondary" data-close-dialog="quicksnap-dialog">Close</button>
+        <button type="button" class="btn btn-primary" id="btn-qs-save" disabled>Save Photo</button>
+        <button type="button" class="btn btn-primary" id="btn-qs-save-next" disabled>Save &amp; Next Side/Card</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Trade / Sale Session Builder Dialog -->
+  <dialog id="trade-dialog" class="app-dialog app-dialog-xl" closedby="any" aria-labelledby="trade-dialog-title">
+    <div class="dialog-header">
+      <h2 id="trade-dialog-title">Trade &amp; Sale Session Builder</h2>
+      <button type="button" class="btn-icon" data-close-dialog="trade-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <div class="trade-builder-grid">
+        <div class="trade-sessions-col">
+          <div class="trade-col-head">
+            <strong>Saved Trade / Sale Lots</strong>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-trade-new">+ New Lot</button>
+          </div>
+          <div id="trade-sessions-list" class="trade-sessions-list"></div>
+        </div>
+
+        <div class="trade-editor-col">
+          <div class="dialog-grid">
+            <div class="field">
+              <label for="tr-name">Session / Lot Name *</label>
+              <input id="tr-name" placeholder="e.g. Trade w/ Alex — Dec 2026">
+            </div>
+            <div class="field">
+              <label for="tr-partner">Trading Partner / Platform</label>
+              <input id="tr-partner" placeholder="e.g. Reddit r/hockeycardswap, Discord">
+            </div>
+            <div class="field">
+              <label for="tr-notes">Notes</label>
+              <input id="tr-notes" placeholder="BMWT, PWE, tracking #...">
+            </div>
+          </div>
+
+          <div class="trade-add-row">
+            <select id="tr-pick-card" aria-label="Add card to trade lot"></select>
+            <input id="tr-pick-qty" type="number" min="1" value="1" style="inline-size:66px" aria-label="Quantity to include">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-tr-add-item">+ Add to Lot</button>
+          </div>
+
+          <div id="tr-items-list" class="tr-items-list"></div>
+
+          <div class="tools-btn-row" style="margin-top:0.5rem;">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-tr-save">Save Lot</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-tr-copy-post">Copy Reddit/Discord Post</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-tr-collage">Download Photo Collage (.png)</button>
+            <button type="button" class="btn btn-dupe btn-sm" id="btn-tr-complete" title="Deduct all quantities from your inventory in one click">Complete Trade (−Qty)</button>
+            <button type="button" class="btn btn-danger btn-sm" id="btn-tr-delete">Delete Lot</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">Completing a trade deducts quantities atomically and logs each card's Audit Trail.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="trade-dialog">Done</button>
+    </div>
+  </dialog>
+
+  <!-- Collection Wrapped / Stats Dashboard & Binder Roulette Dialog -->
+  <dialog id="wrapped-dialog" class="app-dialog app-dialog-xl" closedby="any" aria-labelledby="wrapped-title">
+    <div class="dialog-header">
+      <h2 id="wrapped-title">Collection Wrapped &amp; Binder Roulette</h2>
+      <button type="button" class="btn-icon" data-close-dialog="wrapped-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <!-- Binder Roulette Spotlight -->
+      <section class="roulette-card">
+        <div class="roulette-head">
+          <div>
+            <h3>Binder Roulette</h3>
+            <p class="muted">Pull a random card you forgot you had — filter by vibe or spin from everything!</p>
+          </div>
+          <div class="roulette-controls">
+            <select id="roulette-pool" aria-label="Roulette pool">
+              <option value="all">All Owned Cards</option>
+              <option value="fav">♥ Favourites</option>
+              <option value="sentimental">✦ Sentimental</option>
+              <option value="pc">★ Personal Collection (PC)</option>
+              <option value="hits">Hits (Auto / Mem / Plate)</option>
+              <option value="blah">~ Blah Pile</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-roulette-spin">🎲 Spin Card</button>
+          </div>
+        </div>
+        <div id="roulette-result" class="roulette-result"></div>
+      </section>
+
+      <!-- Collection Wrapped Stats -->
+      <div id="wrapped-stats-body" class="wrapped-stats-body"></div>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" class="btn btn-secondary" data-close-dialog="wrapped-dialog">Close</button>
+    </div>
+  </dialog>
+
+  <!-- Ctrl+K Command Palette & Speed HUD Dialog -->
+  <dialog id="cmdk-dialog" class="app-dialog cmdk-dialog" closedby="any" aria-labelledby="cmdk-title">
+    <div class="cmdk-input-wrap">
+      <label for="cmdk-input" id="cmdk-title" class="sr-only">Command palette search</label>
+      <span class="cmdk-icon" aria-hidden="true">⌘</span>
+      <input id="cmdk-input" type="search" placeholder="Jump to any player, set, box, binder, or action... (Ctrl+K)" autocomplete="off">
+      <kbd>ESC</kbd>
+    </div>
+    <div id="cmdk-results" class="cmdk-results" role="listbox" aria-label="Command palette results"></div>
+    <div class="cmdk-footer">
+      <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+      <span><kbd>Enter</kbd> Run</span>
+      <span><kbd>N</kbd> New Card</span>
+      <span><kbd>/</kbd> Search</span>
+      <span><kbd>R</kbd> Roulette</span>
+      <span><kbd>Ctrl+K</kbd> Palette</span>
     </div>
   </dialog>
 

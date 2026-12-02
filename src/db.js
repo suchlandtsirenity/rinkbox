@@ -72,10 +72,19 @@ export function hydrateCardRow(row) {
   if (!teams.length && row.team) {
     teams = parseTeamsList(row.team);
   }
+  let flaws = [];
+  try {
+    flaws = JSON.parse(row.flaws_json || '[]');
+    if (!Array.isArray(flaws)) flaws = [];
+  } catch {
+    flaws = [];
+  }
   return {
     ...row,
     players,
     teams,
+    flaws,
+    status: row.status || 'Owned',
     needs_upgrade: Boolean(
       row.target_protection &&
       row.target_protection !== row.holder &&
@@ -159,6 +168,40 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
     }
   }
 
+  let paid_price = null;
+  if (raw.paid_price !== '' && raw.paid_price !== null && raw.paid_price !== undefined) {
+    const parsed = Number.parseFloat(String(raw.paid_price).replace(/[$,]/g, ''));
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      paid_price = Math.round(parsed * 100) / 100;
+    }
+  }
+
+  const rawStatus = normalizeText(raw.status);
+  const status = ['Owned', 'Incoming', 'Want'].includes(rawStatus) ? rawStatus : 'Owned';
+  const mail_note = normalizeText(raw.mail_note);
+  const rawFlaws = Array.isArray(raw.flaws)
+    ? raw.flaws
+    : typeof raw.flaws_json === 'string'
+      ? (() => {
+          try {
+            const p = JSON.parse(raw.flaws_json);
+            return Array.isArray(p) ? p : [];
+          } catch {
+            return [];
+          }
+        })()
+      : [];
+  const flawsList = [...new Set(rawFlaws.map(normalizeText).filter(Boolean))];
+  const flaws_json = JSON.stringify(flawsList);
+  const grade_candidate = raw.grade_candidate ? 1 : 0;
+  const grade_service = normalizeText(raw.grade_service);
+  const source = normalizeText(raw.source);
+  const binder_name = normalizeText(raw.binder_name);
+  const bpNum = Number.parseInt(raw.binder_page, 10);
+  const binder_page = binder_name && Number.isFinite(bpNum) && bpNum > 0 ? bpNum : null;
+  const bsNum = Number.parseInt(raw.binder_slot, 10);
+  const binder_slot = binder_name && binder_page && Number.isFinite(bsNum) && bsNum > 0 ? bsNum : null;
+
   const card = {
     season,
     set_name,
@@ -202,7 +245,17 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
     photo_front,
     photo_back,
     split_group,
-    distinct_reason
+    distinct_reason,
+    status,
+    mail_note,
+    flaws_json,
+    grade_candidate,
+    grade_service,
+    paid_price,
+    source,
+    binder_name,
+    binder_page,
+    binder_slot
   };
 
   // Resolve two-layer protection (Sleeve + Case/Holder) via composable Auto rules
@@ -298,6 +351,16 @@ export function createCardStore(dbPath) {
       photo_back TEXT NOT NULL DEFAULT '',
       split_group TEXT NOT NULL DEFAULT '',
       distinct_reason TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Owned',
+      mail_note TEXT NOT NULL DEFAULT '',
+      flaws_json TEXT NOT NULL DEFAULT '[]',
+      grade_candidate INTEGER NOT NULL DEFAULT 0,
+      grade_service TEXT NOT NULL DEFAULT '',
+      paid_price REAL,
+      source TEXT NOT NULL DEFAULT '',
+      binder_name TEXT NOT NULL DEFAULT '',
+      binder_page INTEGER,
+      binder_slot INTEGER,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -305,6 +368,24 @@ export function createCardStore(dbPath) {
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS card_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      card_id INTEGER NOT NULL,
+      summary TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS trade_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      partner TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Draft',
+      notes TEXT NOT NULL DEFAULT '',
+      items_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
   `);
 
@@ -333,7 +414,17 @@ export function createCardStore(dbPath) {
     ['photo_front', "TEXT NOT NULL DEFAULT ''"],
     ['photo_back', "TEXT NOT NULL DEFAULT ''"],
     ['split_group', "TEXT NOT NULL DEFAULT ''"],
-    ['distinct_reason', "TEXT NOT NULL DEFAULT ''"]
+    ['distinct_reason', "TEXT NOT NULL DEFAULT ''"],
+    ['status', "TEXT NOT NULL DEFAULT 'Owned'"],
+    ['mail_note', "TEXT NOT NULL DEFAULT ''"],
+    ['flaws_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['grade_candidate', 'INTEGER NOT NULL DEFAULT 0'],
+    ['grade_service', "TEXT NOT NULL DEFAULT ''"],
+    ['paid_price', 'REAL'],
+    ['source', "TEXT NOT NULL DEFAULT ''"],
+    ['binder_name', "TEXT NOT NULL DEFAULT ''"],
+    ['binder_page', 'INTEGER'],
+    ['binder_slot', 'INTEGER']
   ];
   for (const [col, def] of migrations) {
     if (!existingCols.has(col)) {
@@ -351,7 +442,10 @@ export function createCardStore(dbPath) {
     CREATE INDEX IF NOT EXISTS idx_cards_location ON cards(location);
     CREATE INDEX IF NOT EXISTS idx_cards_material ON cards(material);
     CREATE INDEX IF NOT EXISTS idx_cards_pt ON cards(thickness_pt);
+    CREATE INDEX IF NOT EXISTS idx_cards_status ON cards(status);
+    CREATE INDEX IF NOT EXISTS idx_cards_binder ON cards(binder_name, binder_page, binder_slot);
     CREATE INDEX IF NOT EXISTS idx_cards_updated ON cards(updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_history_card ON card_history(card_id, id DESC);
   `);
 
   // Backfill set_family for any pre-existing rows
@@ -428,6 +522,9 @@ export function createCardStore(dbPath) {
         sig_variations: field_lists.sig_variations,
         field_lists,
         set_ranges: parsed.set_ranges && typeof parsed.set_ranges === 'object' ? parsed.set_ranges : {},
+        rainbows: Array.isArray(parsed.rainbows) ? parsed.rainbows : [],
+        binders: Array.isArray(parsed.binders) ? parsed.binders : [],
+        box_codes: parsed.box_codes && typeof parsed.box_codes === 'object' ? parsed.box_codes : {},
         set_stock_memory: {
           ...DEFAULT_SETTINGS.set_stock_memory,
           ...(parsed.set_stock_memory || {})
@@ -468,6 +565,12 @@ export function createCardStore(dbPath) {
         patch.set_ranges && typeof patch.set_ranges === 'object'
           ? { ...current.set_ranges, ...patch.set_ranges }
           : current.set_ranges,
+      rainbows: Array.isArray(patch.rainbows) ? patch.rainbows : current.rainbows || [],
+      binders: Array.isArray(patch.binders) ? patch.binders : current.binders || [],
+      box_codes:
+        patch.box_codes && typeof patch.box_codes === 'object'
+          ? { ...(current.box_codes || {}), ...patch.box_codes }
+          : current.box_codes || {},
       set_stock_memory:
         patch.set_stock_memory && typeof patch.set_stock_memory === 'object'
           ? { ...current.set_stock_memory, ...patch.set_stock_memory }
@@ -714,6 +817,8 @@ export function createCardStore(dbPath) {
   const stmts = {
     getById: db.prepare('SELECT * FROM cards WHERE id = ?'),
     getByFingerprint: db.prepare('SELECT * FROM cards WHERE fingerprint = ? LIMIT 1'),
+    insertHistory: db.prepare('INSERT INTO card_history (card_id, summary, created_at) VALUES (?, ?, ?)'),
+    getHistory: db.prepare('SELECT id, card_id, summary, created_at FROM card_history WHERE card_id = ? ORDER BY id DESC LIMIT 40'),
     insert: db.prepare(`
       INSERT INTO cards (
         fingerprint, season, set_name, set_family, subset, card_number, card_number_num,
@@ -724,6 +829,8 @@ export function createCardStore(dbPath) {
         is_plate, plate_color, material, finish, patch_type, sig_variation, thickness_pt,
         condition, graded, location, est_value, notes,
         sleeve, holder, protection, target_protection, photo_front, photo_back, split_group, distinct_reason,
+        status, mail_note, flaws_json, grade_candidate, grade_service, paid_price, source,
+        binder_name, binder_page, binder_slot,
         created_at, updated_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?,
@@ -734,6 +841,8 @@ export function createCardStore(dbPath) {
         ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?,
         ?, ?
       )
     `),
@@ -750,10 +859,21 @@ export function createCardStore(dbPath) {
         is_plate = ?, plate_color = ?, material = ?, finish = ?, patch_type = ?, sig_variation = ?, thickness_pt = ?,
         condition = ?, graded = ?, location = ?, est_value = ?, notes = ?,
         sleeve = ?, holder = ?, protection = ?, target_protection = ?, photo_front = ?, photo_back = ?, split_group = ?, distinct_reason = ?,
+        status = ?, mail_note = ?, flaws_json = ?, grade_candidate = ?, grade_service = ?, paid_price = ?, source = ?,
+        binder_name = ?, binder_page = ?, binder_slot = ?,
         updated_at = ?
       WHERE id = ?
     `)
   };
+
+  function addCardHistory(cardId, summary, timestamp = new Date().toISOString()) {
+    if (!cardId || !summary) return;
+    stmts.insertHistory.run(Number(cardId), String(summary), timestamp);
+  }
+
+  function getCardHistory(cardId) {
+    return stmts.getHistory.all(Number(cardId));
+  }
 
   function getCard(id) {
     return hydrateCardRow(stmts.getById.get(Number(id)));
@@ -769,6 +889,7 @@ export function createCardStore(dbPath) {
       if (existing) {
         const previousQty = existing.qty;
         stmts.incrementQty.run(clean.qty, now, existing.id);
+        addCardHistory(existing.id, `Merged +${clean.qty} copy (${previousQty} → ${previousQty + clean.qty})`, now);
         return {
           action: 'incremented',
           previousQty,
@@ -823,9 +944,26 @@ export function createCardStore(dbPath) {
       clean.photo_back,
       clean.split_group,
       clean.distinct_reason,
+      clean.status,
+      clean.mail_note,
+      clean.flaws_json,
+      clean.grade_candidate,
+      clean.grade_service,
+      clean.paid_price,
+      clean.source,
+      clean.binder_name,
+      clean.binder_page,
+      clean.binder_slot,
       now,
       now
     );
+
+    const newId = Number(res.lastInsertRowid);
+    const createdParts = [`Logged as ${clean.status} (×${clean.qty})`];
+    if (clean.protection) createdParts.push(clean.protection);
+    if (clean.location) createdParts.push(`in ${clean.location}`);
+    if (clean.distinct_reason) createdParts.push(`Not a Dupe: ${clean.distinct_reason}`);
+    addCardHistory(newId, createdParts.join(' · '), now);
 
     if (raw.material || raw.thickness_pt) {
       rememberSetStock(clean.set_name, clean.material, clean.thickness_pt);
@@ -838,7 +976,7 @@ export function createCardStore(dbPath) {
       action: 'created',
       previousQty: 0,
       delta: clean.qty,
-      card: hydrateCardRow(stmts.getById.get(Number(res.lastInsertRowid)))
+      card: hydrateCardRow(stmts.getById.get(newId))
     };
   }
 
@@ -901,9 +1039,45 @@ export function createCardStore(dbPath) {
       clean.photo_back,
       clean.split_group,
       clean.distinct_reason,
+      clean.status,
+      clean.mail_note,
+      clean.flaws_json,
+      clean.grade_candidate,
+      clean.grade_service,
+      clean.paid_price,
+      clean.source,
+      clean.binder_name,
+      clean.binder_page,
+      clean.binder_slot,
       now,
       existing.id
     );
+
+    // Record meaningful audit trail diffs
+    const diffs = [];
+    if ((existing.status || 'Owned') !== clean.status) {
+      diffs.push(`Status: ${existing.status || 'Owned'} → ${clean.status}`);
+    }
+    if ((existing.location || '') !== clean.location) {
+      diffs.push(`Moved: ${existing.location || 'Unassigned'} → ${clean.location || 'Unassigned'}`);
+    }
+    if ((existing.protection || '') !== clean.protection) {
+      diffs.push(`Protection: ${existing.protection || 'None'} → ${clean.protection || 'None'}`);
+    }
+    if (existing.qty !== clean.qty) {
+      diffs.push(`Qty: ×${existing.qty} → ×${clean.qty}`);
+    }
+    if ((existing.binder_name || '') !== clean.binder_name || existing.binder_page !== clean.binder_page || existing.binder_slot !== clean.binder_slot) {
+      const dest = clean.binder_name ? `${clean.binder_name} Pg ${clean.binder_page} Slot ${clean.binder_slot}` : 'Removed from binder';
+      diffs.push(`Binder: ${dest}`);
+    }
+    if (existing.grade_candidate !== clean.grade_candidate) {
+      diffs.push(clean.grade_candidate ? `Flagged as Grade Candidate (${clean.grade_service || 'Any'})` : 'Unflagged Grade Candidate');
+    }
+    if (diffs.length) {
+      addCardHistory(existing.id, diffs.join(' · '), now);
+    }
+
     if (clean.sig_variation) {
       rememberSigVariation(clean.sig_variation);
     }
@@ -976,11 +1150,32 @@ export function createCardStore(dbPath) {
       return { deleted: true, previous: hydrateCardRow(existing), card: null };
     }
     stmts.setQty.run(nextQty, now, existing.id);
+    addCardHistory(existing.id, `Qty adjusted: ×${existing.qty} → ×${nextQty}`, now);
     return {
       deleted: false,
       previous: hydrateCardRow(existing),
       card: hydrateCardRow(stmts.getById.get(existing.id))
     };
+  }
+
+  function setCardStatus(id, status, mailNote) {
+    const existing = stmts.getById.get(Number(id));
+    if (!existing) return null;
+    const nextStatus = ['Owned', 'Incoming', 'Want'].includes(status) ? status : 'Owned';
+    const nextMailNote = mailNote !== undefined ? normalizeText(mailNote) : existing.mail_note || '';
+    const now = new Date().toISOString();
+    db.prepare('UPDATE cards SET status = ?, mail_note = ?, updated_at = ? WHERE id = ?').run(
+      nextStatus,
+      nextMailNote,
+      now,
+      existing.id
+    );
+    addCardHistory(
+      existing.id,
+      `Status: ${existing.status || 'Owned'} → ${nextStatus}${nextMailNote ? ` (${nextMailNote})` : ''}`,
+      now
+    );
+    return hydrateCardRow(stmts.getById.get(existing.id));
   }
 
   function deleteCard(id) {
@@ -1042,6 +1237,16 @@ export function createCardStore(dbPath) {
       clean.photo_back,
       clean.split_group,
       clean.distinct_reason,
+      clean.status,
+      clean.mail_note,
+      clean.flaws_json,
+      clean.grade_candidate,
+      clean.grade_service,
+      clean.paid_price,
+      clean.source,
+      clean.binder_name,
+      clean.binder_page,
+      clean.binder_slot,
       snapshot.created_at || now,
       now
     );
@@ -1153,6 +1358,17 @@ export function createCardStore(dbPath) {
       where.push('is_sentimental = 1');
     } else if (view === 'blah') {
       where.push('is_blah = 1');
+    } else if (view === 'incoming') {
+      where.push("status = 'Incoming'");
+    } else if (view === 'want') {
+      where.push("status = 'Want'");
+    } else if (view === 'grade_candidates') {
+      where.push('grade_candidate = 1');
+    }
+
+    if (filters.status) {
+      where.push('status = ?');
+      params.push(filters.status);
     }
 
     if (filters.season) {
@@ -1282,7 +1498,11 @@ export function createCardStore(dbPath) {
           SUM(CASE WHEN target_protection != '' AND target_protection != holder AND target_protection != sleeve AND target_protection != protection THEN 1 ELSE 0 END) AS needs_upgrade,
           SUM(CASE WHEN is_pc = 1 THEN 1 ELSE 0 END) AS pc_cards,
           SUM(CASE WHEN for_trade = 1 OR qty > 1 THEN 1 ELSE 0 END) AS trade_eligible,
+          SUM(CASE WHEN status = 'Incoming' THEN 1 ELSE 0 END) AS incoming_count,
+          SUM(CASE WHEN status = 'Want' THEN 1 ELSE 0 END) AS want_count,
+          SUM(CASE WHEN grade_candidate = 1 THEN 1 ELSE 0 END) AS grade_candidates,
           COALESCE(SUM(COALESCE(est_value, 0) * qty), 0) AS total_value,
+          COALESCE(SUM(COALESCE(paid_price, 0) * qty), 0) AS total_paid,
           COALESCE(SUM(CASE WHEN qty > 1 THEN COALESCE(est_value, 0) * (qty - 1) ELSE 0 END), 0) AS extras_value
         FROM cards
       `)
@@ -1370,8 +1590,12 @@ export function createCardStore(dbPath) {
         needs_upgrade: stats.needs_upgrade || 0,
         pc_cards: stats.pc_cards || 0,
         trade_eligible: stats.trade_eligible || 0,
+        incoming_count: stats.incoming_count || 0,
+        want_count: stats.want_count || 0,
+        grade_candidates: stats.grade_candidates || 0,
         sets_count: setsCount || 0,
         total_value: Math.round((stats.total_value || 0) * 100) / 100,
+        total_paid: Math.round((stats.total_paid || 0) * 100) / 100,
         extras_value: Math.round((stats.extras_value || 0) * 100) / 100
       },
       facets: {
@@ -1824,6 +2048,495 @@ export function createCardStore(dbPath) {
       .map(hydrateCardRow);
   }
 
+  // --- Visual Binder Page Map ---
+  function getBindersOverview() {
+    const settings = getSettings();
+    const configured = Array.isArray(settings.binders) ? settings.binders : [];
+    const binderMap = new Map();
+    for (const b of configured) {
+      if (!b || !b.name) continue;
+      binderMap.set(b.name, {
+        id: b.id || `binder-${normalizeKeyPart(b.name).replace(/[^a-z0-9]+/g, '-')}`,
+        name: normalizeText(b.name),
+        layout: b.layout === '2x2' ? '2x2' : '3x3',
+        pages: Math.max(1, Math.min(200, Number.parseInt(b.pages, 10) || 10)),
+        placeholders: b.placeholders && typeof b.placeholders === 'object' ? { ...b.placeholders } : {},
+        cards: []
+      });
+    }
+
+    const assignedCards = db
+      .prepare("SELECT * FROM cards WHERE binder_name != '' ORDER BY binder_name ASC, binder_page ASC, binder_slot ASC")
+      .all()
+      .map(hydrateCardRow);
+
+    for (const c of assignedCards) {
+      if (!binderMap.has(c.binder_name)) {
+        binderMap.set(c.binder_name, {
+          id: `binder-${normalizeKeyPart(c.binder_name).replace(/[^a-z0-9]+/g, '-')}`,
+          name: c.binder_name,
+          layout: '3x3',
+          pages: Math.max(10, c.binder_page || 1),
+          placeholders: {},
+          cards: []
+        });
+      }
+      const b = binderMap.get(c.binder_name);
+      if (c.binder_page && c.binder_page > b.pages) b.pages = c.binder_page;
+      b.cards.push(c);
+    }
+
+    return { binders: [...binderMap.values()] };
+  }
+
+  function saveBinders(binders) {
+    const clean = (Array.isArray(binders) ? binders : [])
+      .filter((b) => b && normalizeText(b.name))
+      .map((b) => ({
+        id: b.id || `binder-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        name: normalizeText(b.name),
+        layout: b.layout === '2x2' ? '2x2' : '3x3',
+        pages: Math.max(1, Math.min(200, Number.parseInt(b.pages, 10) || 10)),
+        placeholders: b.placeholders && typeof b.placeholders === 'object' ? b.placeholders : {}
+      }));
+    updateSettings({ binders: clean });
+    return getBindersOverview();
+  }
+
+  function assignBinderSlot(cardId, { binder_name = '', binder_page = null, binder_slot = null, swap = true } = {}) {
+    const existing = stmts.getById.get(Number(cardId));
+    if (!existing) return null;
+    const cleanBinder = normalizeText(binder_name);
+    const pageNum = cleanBinder ? Math.max(1, Number.parseInt(binder_page, 10) || 1) : null;
+    const slotNum = cleanBinder ? Math.max(1, Number.parseInt(binder_slot, 10) || 1) : null;
+    const now = new Date().toISOString();
+
+    db.exec('BEGIN');
+    try {
+      if (cleanBinder && pageNum && slotNum) {
+        const occupant = db
+          .prepare('SELECT * FROM cards WHERE binder_name = ? AND binder_page = ? AND binder_slot = ? AND id != ? LIMIT 1')
+          .get(cleanBinder, pageNum, slotNum, existing.id);
+        if (occupant) {
+          if (swap && existing.binder_name && existing.binder_page && existing.binder_slot) {
+            db.prepare('UPDATE cards SET binder_name = ?, binder_page = ?, binder_slot = ?, updated_at = ? WHERE id = ?').run(
+              existing.binder_name,
+              existing.binder_page,
+              existing.binder_slot,
+              now,
+              occupant.id
+            );
+            addCardHistory(occupant.id, `Swapped in binder → ${existing.binder_name} Pg ${existing.binder_page} Slot ${existing.binder_slot}`, now);
+          } else {
+            db.prepare("UPDATE cards SET binder_name = '', binder_page = NULL, binder_slot = NULL, updated_at = ? WHERE id = ?").run(
+              now,
+              occupant.id
+            );
+            addCardHistory(occupant.id, `Unassigned from ${cleanBinder} Pg ${pageNum} Slot ${slotNum}`, now);
+          }
+        }
+      }
+
+      const nextLoc = cleanBinder ? (existing.location || cleanBinder) : existing.location;
+      db.prepare('UPDATE cards SET binder_name = ?, binder_page = ?, binder_slot = ?, location = ?, updated_at = ? WHERE id = ?').run(
+        cleanBinder,
+        pageNum,
+        slotNum,
+        nextLoc,
+        now,
+        existing.id
+      );
+      addCardHistory(
+        existing.id,
+        cleanBinder ? `Placed in ${cleanBinder} · Pg ${pageNum}, Slot ${slotNum}` : 'Removed from binder slot',
+        now
+      );
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return hydrateCardRow(stmts.getById.get(existing.id));
+  }
+
+  // --- Printable Physical Box / Shelf Labels ---
+  function getBoxLabels() {
+    const settings = getSettings();
+    const boxCodes = settings.box_codes || {};
+    const rows = db
+      .prepare(`
+        SELECT
+          location,
+          COUNT(*) AS unique_cards,
+          COALESCE(SUM(qty), 0) AS total_cards,
+          COALESCE(SUM(CASE WHEN qty > 1 THEN qty - 1 ELSE 0 END), 0) AS extra_dupes,
+          SUM(CASE WHEN is_pc = 1 THEN 1 ELSE 0 END) AS pc_cards,
+          MIN(card_number_num) AS min_num,
+          MAX(card_number_num) AS max_num
+        FROM cards
+        WHERE location != ''
+        GROUP BY location
+        ORDER BY location ASC
+      `)
+      .all();
+
+    const setsByLocStmt = db.prepare(`
+      SELECT season, set_name, COUNT(*) AS cnt
+      FROM cards
+      WHERE location = ? AND set_name != ''
+      GROUP BY season, set_name
+      ORDER BY cnt DESC
+      LIMIT 4
+    `);
+
+    const labels = rows.map((r, idx) => {
+      const slug = r.location
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 10);
+      const code = boxCodes[r.location] || `RB-${slug || String(idx + 1).padStart(2, '0')}`;
+      const topSets = setsByLocStmt.all(r.location).map((s) => [s.season, s.set_name].filter(Boolean).join(' '));
+      return {
+        location: r.location,
+        code,
+        unique_cards: r.unique_cards,
+        total_cards: r.total_cards,
+        extra_dupes: r.extra_dupes,
+        pc_cards: r.pc_cards,
+        num_range: r.min_num && r.max_num ? `#${r.min_num}–#${r.max_num}` : '',
+        top_sets: topSets
+      };
+    });
+
+    return { labels };
+  }
+
+  // --- PC Rainbow & Want List Checklist Builder ---
+  function getRainbowsOverview() {
+    const settings = getSettings();
+    const rainbows = Array.isArray(settings.rainbows) ? settings.rainbows : [];
+    const allCards = db.prepare('SELECT * FROM cards').all().map(hydrateCardRow);
+
+    const enriched = rainbows.map((rb) => {
+      const pNeedle = normalizeKeyPart(rb.player);
+      const sNeedle = normalizeKeyPart(rb.season);
+      const setNeedle = normalizeKeyPart(rb.set_name);
+      const numNeedle = normalizeKeyPart(normalizeCardNumber(rb.card_number));
+      const parallels = Array.isArray(rb.parallels) ? rb.parallels : [];
+
+      const matchingBase = allCards.filter((c) => {
+        const playerMatch =
+          !pNeedle ||
+          normalizeKeyPart(c.player).includes(pNeedle) ||
+          (c.players || []).some((p) => normalizeKeyPart(p).includes(pNeedle));
+        if (!playerMatch) return false;
+        if (sNeedle && normalizeKeyPart(c.season) !== sNeedle) return false;
+        if (setNeedle && !normalizeKeyPart(c.set_name).includes(setNeedle)) return false;
+        if (numNeedle && normalizeKeyPart(normalizeCardNumber(c.card_number)) !== numNeedle) return false;
+        return true;
+      });
+
+      const slots = parallels.map((parName) => {
+        const parKey = normalizeKeyPart(parName).replace(/\s*\/\d+$/, '').trim();
+        const found = matchingBase.find((c) => {
+          const vKey = normalizeKeyPart(c.variant || 'Base').replace(/\s*\/\d+$/, '').trim();
+          const subKey = normalizeKeyPart(c.subset || '');
+          return vKey === parKey || (parKey === 'base' && vKey === 'base') || subKey === parKey || vKey.includes(parKey);
+        });
+        return {
+          parallel: parName,
+          status: found ? found.status || 'Owned' : 'Missing',
+          card: found || null
+        };
+      });
+
+      const owned = slots.filter((s) => s.status === 'Owned').length;
+      const incoming = slots.filter((s) => s.status === 'Incoming').length;
+      const want = slots.filter((s) => s.status === 'Want').length;
+
+      return {
+        ...rb,
+        slots,
+        stats: {
+          total: slots.length,
+          owned,
+          incoming,
+          want,
+          missing: Math.max(0, slots.length - owned - incoming - want),
+          pct: slots.length ? Math.round((owned / slots.length) * 100) : 0
+        }
+      };
+    });
+
+    return { rainbows: enriched };
+  }
+
+  function saveRainbows(rainbows) {
+    const clean = (Array.isArray(rainbows) ? rainbows : [])
+      .filter((r) => r && normalizeText(r.player))
+      .map((r) => ({
+        id: r.id || `rb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        player: normalizeText(r.player),
+        season: normalizeText(r.season),
+        set_name: normalizeText(r.set_name),
+        card_number: normalizeCardNumber(r.card_number),
+        preset: normalizeText(r.preset),
+        parallels: [...new Set((Array.isArray(r.parallels) ? r.parallels : []).map(normalizeText).filter(Boolean))]
+      }));
+    updateSettings({ rainbows: clean });
+    return getRainbowsOverview();
+  }
+
+  // --- Trade / Sale Session Builder ---
+  function hydrateTradeRow(row) {
+    if (!row) return null;
+    let items = [];
+    try {
+      items = JSON.parse(row.items_json || '[]');
+      if (!Array.isArray(items)) items = [];
+    } catch {
+      items = [];
+    }
+    const hydratedItems = items.map((it) => {
+      const card = stmts.getById.get(Number(it.card_id));
+      return {
+        card_id: Number(it.card_id),
+        qty: Math.max(1, Number.parseInt(it.qty, 10) || 1),
+        card: card ? hydrateCardRow(card) : null
+      };
+    });
+    return {
+      id: row.id,
+      name: row.name,
+      partner: row.partner,
+      status: row.status,
+      notes: row.notes,
+      items: hydratedItems,
+      created_at: row.created_at,
+      updated_at: row.updated_at
+    };
+  }
+
+  function listTradeSessions() {
+    const rows = db.prepare('SELECT * FROM trade_sessions ORDER BY updated_at DESC, id DESC').all();
+    return { sessions: rows.map(hydrateTradeRow) };
+  }
+
+  function saveTradeSession(raw) {
+    const name = normalizeText(raw.name) || `Trade Lot (${new Date().toISOString().slice(0, 10)})`;
+    const partner = normalizeText(raw.partner);
+    const status = ['Draft', 'Pending', 'Completed'].includes(raw.status) ? raw.status : 'Draft';
+    const notes = normalizeText(raw.notes);
+    const items = (Array.isArray(raw.items) ? raw.items : [])
+      .map((it) => ({
+        card_id: Number(it.card_id),
+        qty: Math.max(1, Number.parseInt(it.qty, 10) || 1)
+      }))
+      .filter((it) => Number.isInteger(it.card_id) && it.card_id > 0);
+    const items_json = JSON.stringify(items);
+    const now = new Date().toISOString();
+
+    if (raw.id) {
+      const existing = db.prepare('SELECT * FROM trade_sessions WHERE id = ?').get(Number(raw.id));
+      if (!existing) return null;
+      db.prepare('UPDATE trade_sessions SET name = ?, partner = ?, status = ?, notes = ?, items_json = ?, updated_at = ? WHERE id = ?').run(
+        name,
+        partner,
+        status,
+        notes,
+        items_json,
+        now,
+        existing.id
+      );
+      return hydrateTradeRow(db.prepare('SELECT * FROM trade_sessions WHERE id = ?').get(existing.id));
+    }
+
+    const res = db
+      .prepare('INSERT INTO trade_sessions (name, partner, status, notes, items_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(name, partner, status, notes, items_json, now, now);
+    return hydrateTradeRow(db.prepare('SELECT * FROM trade_sessions WHERE id = ?').get(Number(res.lastInsertRowid)));
+  }
+
+  function deleteTradeSession(id) {
+    const existing = db.prepare('SELECT * FROM trade_sessions WHERE id = ?').get(Number(id));
+    if (!existing) return null;
+    db.prepare('DELETE FROM trade_sessions WHERE id = ?').run(existing.id);
+    return hydrateTradeRow(existing);
+  }
+
+  function completeTradeSession(id) {
+    const row = db.prepare('SELECT * FROM trade_sessions WHERE id = ?').get(Number(id));
+    if (!row) return null;
+    if (row.status === 'Completed') {
+      throw Object.assign(new Error('This trade session is already marked Completed.'), { status: 409 });
+    }
+    const items = JSON.parse(row.items_json || '[]');
+    const now = new Date().toISOString();
+    let updatedCards = 0;
+    let deletedCards = 0;
+
+    db.exec('BEGIN');
+    try {
+      for (const it of items) {
+        const card = stmts.getById.get(Number(it.card_id));
+        if (!card) continue;
+        const deduct = Math.max(1, Number.parseInt(it.qty, 10) || 1);
+        const nextQty = card.qty - deduct;
+        if (nextQty <= 0) {
+          stmts.deleteById.run(card.id);
+          deletedCards++;
+        } else {
+          stmts.setQty.run(nextQty, now, card.id);
+          addCardHistory(card.id, `Traded/Sold −${deduct} via "${row.name}" (now ×${nextQty})`, now);
+          updatedCards++;
+        }
+      }
+      db.prepare("UPDATE trade_sessions SET status = 'Completed', updated_at = ? WHERE id = ?").run(now, row.id);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return {
+      session: hydrateTradeRow(db.prepare('SELECT * FROM trade_sessions WHERE id = ?').get(row.id)),
+      updatedCards,
+      deletedCards
+    };
+  }
+
+  // --- Collection Wrapped / Stats Dashboard & Binder Roulette ---
+  function getCollectionWrapped() {
+    const all = db.prepare('SELECT * FROM cards').all().map(hydrateCardRow);
+    const owned = all.filter((c) => (c.status || 'Owned') === 'Owned');
+
+    const playerCounts = new Map();
+    const teamCounts = new Map();
+    const materialCounts = new Map();
+    const ptCounts = new Map();
+    const sourceCounts = new Map();
+
+    let totalPhysical = 0;
+    let totalExtras = 0;
+    let autos = 0;
+    let mems = 0;
+    let plates = 0;
+    let rookies = 0;
+    let favs = 0;
+    let sentimental = 0;
+    let blah = 0;
+    let evilAllureChrome = 0;
+    let totalPaid = 0;
+    let totalEst = 0;
+
+    for (const c of owned) {
+      const q = c.qty || 1;
+      totalPhysical += q;
+      if (q > 1) totalExtras += q - 1;
+      if (c.is_auto) autos++;
+      if (c.is_mem) mems++;
+      if (c.is_plate || c.material === 'Printing Plate') plates++;
+      if (c.is_rookie) rookies++;
+      if (c.is_fav) favs++;
+      if (c.is_sentimental) sentimental++;
+      if (c.is_blah) blah++;
+      if (normalizeKeyPart(c.set_name).includes('allure') || normalizeKeyPart(c.material) === 'chrome') {
+        evilAllureChrome += q;
+      }
+      if (c.paid_price !== null && c.paid_price !== undefined) totalPaid += Number(c.paid_price) * q;
+      if (c.est_value !== null && c.est_value !== undefined) totalEst += Number(c.est_value) * q;
+
+      for (const p of c.players || [c.player]) {
+        if (!p) continue;
+        playerCounts.set(p, (playerCounts.get(p) || 0) + q);
+      }
+      for (const t of c.teams || (c.team ? [c.team] : [])) {
+        if (!t) continue;
+        teamCounts.set(t, (teamCounts.get(t) || 0) + q);
+      }
+      const mat = c.material || 'Standard';
+      materialCounts.set(mat, (materialCounts.get(mat) || 0) + q);
+      const ptKey = `${c.thickness_pt || 35}pt`;
+      ptCounts.set(ptKey, (ptCounts.get(ptKey) || 0) + q);
+      if (c.source) sourceCounts.set(c.source, (sourceCounts.get(c.source) || 0) + q);
+    }
+
+    const sortEntries = (map, limit = 10) =>
+      [...map.entries()]
+        .map(([label, count]) => ({ label, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, limit);
+
+    const mostDuped = owned
+      .filter((c) => c.qty > 1)
+      .sort((a, b) => b.qty - a.qty)
+      .slice(0, 8)
+      .map((c) => ({
+        id: c.id,
+        player: c.player,
+        season: c.season,
+        set_name: c.set_name,
+        card_number: c.card_number,
+        variant: c.variant,
+        qty: c.qty,
+        extras: c.qty - 1
+      }));
+
+    return {
+      totals: {
+        unique_owned: owned.length,
+        physical_owned: totalPhysical,
+        extra_dupes: totalExtras,
+        incoming: all.filter((c) => c.status === 'Incoming').length,
+        want: all.filter((c) => c.status === 'Want').length,
+        grade_candidates: all.filter((c) => c.grade_candidate).length,
+        autos,
+        mems,
+        plates,
+        rookies,
+        favs,
+        sentimental,
+        blah,
+        evil_allure_chrome: evilAllureChrome
+      },
+      finance: {
+        total_paid: Math.round(totalPaid * 100) / 100,
+        total_est: Math.round(totalEst * 100) / 100,
+        net_delta: Math.round((totalEst - totalPaid) * 100) / 100
+      },
+      top_players: sortEntries(playerCounts, 10),
+      top_teams: sortEntries(teamCounts, 12),
+      materials: sortEntries(materialCounts, 10),
+      thickness_pt: [...ptCounts.entries()]
+        .map(([label, count]) => ({ label, count, pt: Number.parseInt(label, 10) || 35 }))
+        .sort((a, b) => a.pt - b.pt),
+      sources: sortEntries(sourceCounts, 10),
+      most_duped: mostDuped
+    };
+  }
+
+  function getRandomCard({ pool = 'all', excludeId = null } = {}) {
+    const where = ["status = 'Owned'"];
+    const params = [];
+    if (pool === 'fav') where.push('is_fav = 1');
+    else if (pool === 'sentimental') where.push('is_sentimental = 1');
+    else if (pool === 'blah') where.push('is_blah = 1');
+    else if (pool === 'pc') where.push('is_pc = 1');
+    else if (pool === 'hits') where.push("(is_auto = 1 OR is_mem = 1 OR is_plate = 1 OR serial_number != '')");
+    if (excludeId && Number.isInteger(Number(excludeId))) {
+      where.push('id != ?');
+      params.push(Number(excludeId));
+    }
+    let row = db.prepare(`SELECT * FROM cards WHERE ${where.join(' AND ')} ORDER BY RANDOM() LIMIT 1`).get(...params);
+    if (!row && excludeId) {
+      // Fallback if only 1 card exists in the pool
+      row = db.prepare(`SELECT * FROM cards WHERE ${where.slice(0, -1).join(' AND ')} ORDER BY RANDOM() LIMIT 1`).get();
+    }
+    return hydrateCardRow(row);
+  }
+
   function close() {
     db.close();
   }
@@ -1837,8 +2550,10 @@ export function createCardStore(dbPath) {
     deleteFieldListValue,
     renameFieldListValue,
     getCard,
+    getCardHistory,
     addOrIncrementCard,
     updateCard,
+    setCardStatus,
     toggleCardFlags,
     splitCardCopy,
     adjustQty,
@@ -1851,6 +2566,18 @@ export function createCardStore(dbPath) {
     compareSetOverYears,
     getPlayerPc,
     getNeedsSupplies,
+    getBindersOverview,
+    saveBinders,
+    assignBinderSlot,
+    getBoxLabels,
+    getRainbowsOverview,
+    saveRainbows,
+    listTradeSessions,
+    saveTradeSession,
+    deleteTradeSession,
+    completeTradeSession,
+    getCollectionWrapped,
+    getRandomCard,
     bulkUpdate,
     bulkEditLines,
     reapplyProtectionRules,

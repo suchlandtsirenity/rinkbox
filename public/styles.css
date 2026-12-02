@@ -2868,3 +2868,853 @@ th[aria-sort="descending"] .sort-icon::before { content: "↓"; opacity: 1; colo
   }
   .field-span-2 { grid-column: span 1; }
 }
+
+
+/* ==========================================================================
+   Finance Mode (hidden unless opted in), Status/Grade/Flaw Badges & Audit Trail
+   ========================================================================== */
+:root:not([data-finance="1"]) .finance-only {
+  display: none !important;
+}
+
+.btn-xs {
+  padding: 0.2rem 0.45rem;
+  font-size: 0.72rem;
+  min-block-size: 24px;
+}
+
+.badge-incoming {
+  background: color-mix(in oklab, #0284c7 15%, var(--surface));
+  color: light-dark(#0369a1, #38bdf8);
+  border: 1px solid color-mix(in oklab, #0284c7 45%, transparent);
+}
+
+.badge-want {
+  background: color-mix(in oklab, #9333ea 14%, var(--surface));
+  color: light-dark(#7e22ce, #d8b4fe);
+  border: 1px solid color-mix(in oklab, #9333ea 40%, transparent);
+}
+
+.badge-grade {
+  background: color-mix(in oklab, #0f766e 14%, var(--surface));
+  color: light-dark(#0f766e, #5eead4);
+  border: 1px solid color-mix(in oklab, #0f766e 40%, transparent);
+}
+
+.badge-flaw {
+  background: color-mix(in oklab, #ea580c 14%, var(--surface));
+  color: light-dark(#c2410c, #fdba74);
+  border: 1px solid color-mix(in oklab, #ea580c 40%, transparent);
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.5rem 0.65rem;
+  max-block-size: 160px;
+  overflow-y: auto;
+  font-size: 0.78rem;
+}
+
+.history-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block-end: 0.3rem;
+  border-bottom: 1px dashed var(--border);
+}
+.history-item:last-child { border-bottom: none; padding-block-end: 0; }
+.history-item time { font-family: var(--font-mono); font-size: 0.72rem; white-space: nowrap; }
+
+/* ==========================================================================
+   PC Rainbow & Parallel Checklist Builder
+   ========================================================================== */
+.rainbows-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin-block-start: 0.85rem;
+}
+
+.rainbow-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.85rem;
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.rainbow-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.rainbow-progress-bar {
+  block-size: 8px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.rainbow-progress-fill {
+  block-size: 100%;
+  background: linear-gradient(90deg, var(--accent), light-dark(#16a34a, #4ade80));
+  transition: width 200ms ease;
+}
+
+.rainbow-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 0.45rem;
+}
+
+.rainbow-slot {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.55rem;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+}
+
+.rainbow-slot.is-owned {
+  border-color: light-dark(#16a34a, #22c55e);
+  background: color-mix(in oklab, #16a34a 9%, var(--surface));
+}
+.rainbow-slot.is-incoming {
+  border-color: #0284c7;
+  background: color-mix(in oklab, #0284c7 9%, var(--surface));
+}
+.rainbow-slot.is-want {
+  border-color: #9333ea;
+  border-style: dashed;
+}
+.rainbow-slot.is-missing { opacity: 0.82; border-style: dashed; }
+
+.rainbow-slot-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.rainbow-slot-actions {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   Visual Binder Page Map (3x3 / 2x2) & Printable Box / Shelf Labels
+   ========================================================================== */
+.binder-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-block-end: 0.85rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.binder-select-row,
+.binder-create-form {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.binder-page-indicator {
+  font-weight: 700;
+  font-size: 0.86rem;
+  padding: 0 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.binder-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 1rem;
+  align-items: start;
+}
+
+.binder-sheet {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-radius: var(--radius);
+  border: 2px solid var(--border-strong);
+  background: color-mix(in oklab, var(--surface-subtle) 85%, var(--bg));
+  box-shadow: var(--shadow);
+}
+.binder-sheet-3x3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.binder-sheet-2x2 { grid-template-columns: repeat(2, minmax(0, 1fr)); max-inline-size: 620px; margin-inline: auto; }
+
+.binder-pocket {
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 0.45rem;
+  min-block-size: 215px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  position: relative;
+  transition: border-color 140ms ease, transform 140ms ease, background 140ms ease;
+}
+.binder-pocket.is-empty {
+  border-style: dashed;
+  background: color-mix(in oklab, var(--surface) 60%, transparent);
+}
+.binder-pocket.is-dragover {
+  border-color: var(--accent);
+  border-style: solid;
+  background: var(--accent-soft);
+  transform: scale(1.015);
+}
+
+.pocket-coord {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.pocket-photo {
+  inline-size: 100%;
+  aspect-ratio: 5 / 7;
+  max-block-size: 150px;
+  object-fit: cover;
+  border-radius: calc(var(--radius-sm) * 0.7);
+}
+
+.pocket-placeholder-art {
+  inline-size: 100%;
+  block-size: 120px;
+  border-radius: calc(var(--radius-sm) * 0.7);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.pocket-meta {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.76rem;
+  line-height: 1.25;
+}
+.pocket-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pocket-meta span { color: var(--text-muted); font-size: 0.7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pocket-actions {
+  display: flex;
+  justify-content: space-between;
+  margin-block-start: auto;
+}
+
+.pocket-empty-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  padding: 0.5rem;
+}
+.pocket-empty-btns { display: flex; gap: 0.3rem; flex-wrap: wrap; justify-content: center; }
+
+.binder-drawer {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  max-block-size: 720px;
+}
+.binder-drawer-head { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.84rem; }
+.binder-drawer-head .muted { font-size: 0.75rem; }
+
+.binder-unassigned-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  overflow-y: auto;
+  max-block-size: 580px;
+}
+
+.binder-drawer-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  font-size: 0.78rem;
+  cursor: grab;
+}
+.binder-drawer-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Printable Box / Shelf Labels */
+.box-labels-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-block-end: 0.85rem;
+}
+
+.box-labels-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.85rem;
+}
+
+.box-label-card {
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  break-inside: avoid;
+}
+
+.box-label-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.box-label-code {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  background: var(--text);
+  color: var(--bg);
+}
+
+.box-label-title {
+  margin: 0.15rem 0 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+}
+
+.box-label-meta {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.box-label-sets {
+  font-size: 0.76rem;
+  padding-block-start: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+
+/* ==========================================================================
+   Trade / Sale Session Builder
+   ========================================================================== */
+.trade-builder-grid {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.trade-col-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-block-end: 0.5rem;
+  font-size: 0.86rem;
+}
+
+.trade-sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-block-size: 420px;
+  overflow-y: auto;
+}
+
+.trade-session-btn {
+  text-align: left;
+  padding: 0.55rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.8rem;
+}
+.trade-session-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.trade-add-row {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  margin-block: 0.65rem;
+}
+.trade-add-row select { flex: 1; min-inline-size: 0; }
+
+.tr-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-block-size: 260px;
+  overflow-y: auto;
+  padding: 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.tr-item-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.82rem;
+}
+
+/* ==========================================================================
+   Side-by-Side Card Inspector ("Spot the Difference")
+   ========================================================================== */
+.inspector-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 0.65rem;
+  align-items: end;
+  margin-block-end: 0.85rem;
+}
+.inspector-btn-row { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+
+.insp-photos-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.85rem;
+  margin-block-end: 0.85rem;
+}
+
+.insp-photo-pane {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem;
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.insp-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+}
+
+.insp-photo-box {
+  block-size: 320px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.insp-photo-box img {
+  max-inline-size: 100%;
+  max-block-size: 100%;
+  object-fit: contain;
+  transition: transform 180ms ease;
+}
+.insp-photo-box.is-zoomed img {
+  transform: scale(1.75);
+  transform-origin: center center;
+}
+
+.insp-diff-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.insp-diff-table th,
+.insp-diff-table td {
+  text-align: left;
+  padding: 0.42rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+.insp-diff-table tr.is-diff {
+  background: color-mix(in oklab, var(--dupe-border) 14%, var(--surface));
+}
+
+/* ==========================================================================
+   Phone / Camera Quick-Snap & Crop Queue
+   ========================================================================== */
+.qs-upload-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-block: 0.65rem;
+}
+
+.qs-canvas-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0.85rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+  min-block-size: 320px;
+}
+.qs-canvas-wrap canvas {
+  max-inline-size: 100%;
+  max-block-size: 400px;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+
+/* ==========================================================================
+   Collection Wrapped Stats & Binder Roulette
+   ========================================================================== */
+.roulette-card {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 0.85rem 1rem;
+  background: color-mix(in oklab, var(--accent-soft) 45%, var(--surface));
+  margin-block-end: 1rem;
+}
+
+.roulette-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.roulette-head h3 { margin: 0; font-family: var(--font-display); }
+.roulette-head p { margin: 0.15rem 0 0; font-size: 0.82rem; }
+.roulette-controls { display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap; }
+
+.roulette-spotlight {
+  display: flex;
+  gap: 0.9rem;
+  align-items: center;
+  margin-block-start: 0.75rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.roulette-photo {
+  inline-size: 92px;
+  block-size: 128px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+}
+.roulette-photo-placeholder {
+  inline-size: 92px;
+  block-size: 128px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.roulette-title { font-family: var(--font-display); font-size: 1.05rem; font-weight: 800; }
+
+.wrapped-hero-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.55rem;
+  margin-block-end: 0.9rem;
+}
+.wrapped-kpi {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.65rem 0.75rem;
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+.wrapped-kpi span { font-size: 0.72rem; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.wrapped-kpi strong { font-size: 1.25rem; font-family: var(--font-display); }
+.wrapped-kpi small { font-size: 0.72rem; color: var(--text-muted); }
+
+.wrapped-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin-block-end: 0.85rem;
+}
+
+.wrapped-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 0.85rem;
+  background: var(--surface);
+}
+.wrapped-box h4 { margin: 0 0 0.55rem; font-size: 0.86rem; font-family: var(--font-display); }
+
+.wrapped-bars { display: flex; flex-direction: column; gap: 0.38rem; }
+.wrapped-bar-row {
+  display: grid;
+  grid-template-columns: 115px minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+}
+.wrapped-bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wrapped-bar-track { block-size: 10px; border-radius: 999px; background: var(--surface-subtle); overflow: hidden; }
+.wrapped-bar-fill { block-size: 100%; border-radius: 999px; background: var(--accent); }
+.wrapped-bar-val { text-align: right; font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-muted); }
+
+.wrapped-kpi-grid { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+.wrapped-kpi-grid div { display: flex; flex-direction: column; font-size: 0.84rem; }
+.wrapped-kpi-grid strong { font-size: 1.05rem; }
+
+.wrapped-shame-list { display: flex; flex-direction: column; gap: 0.35rem; }
+.wrapped-shame-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  padding-block-end: 0.25rem;
+  border-bottom: 1px dashed var(--border);
+}
+.wrapped-shame-row:last-child { border-bottom: none; }
+
+/* ==========================================================================
+   Ctrl+K Command Palette & Speed HUD
+   ========================================================================== */
+.cmdk-dialog {
+  max-inline-size: 580px;
+  inline-size: min(94vw, 580px);
+  padding: 0;
+  overflow: hidden;
+}
+
+.cmdk-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.75rem 0.95rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.cmdk-icon { font-weight: 800; color: var(--accent); font-size: 1.05rem; }
+.cmdk-input-wrap input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  font-size: 0.96rem;
+  outline: none;
+  min-block-size: 32px;
+}
+
+.cmdk-results {
+  max-block-size: 360px;
+  overflow-y: auto;
+  padding: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.cmdk-row {
+  display: grid;
+  grid-template-columns: 74px 1fr auto;
+  align-items: center;
+  gap: 0.6rem;
+  text-align: left;
+  padding: 0.52rem 0.65rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+.cmdk-row:hover,
+.cmdk-row.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.cmdk-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.cmdk-footer {
+  display: flex;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.9rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+/* ==========================================================================
+   Style System Signature Layout Quirks (opt-in / toggleable in Display Options)
+   ========================================================================== */
+
+/* 90s Card Shop: tilted retro corner sticker on gallery tiles */
+:root[data-quirks="1"][data-style="brutalist"] .binder-tile {
+  position: relative;
+}
+:root[data-quirks="1"][data-style="brutalist"] .binder-tile::after {
+  content: "90s SHOP";
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  background: var(--dupe-border);
+  color: #111;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 900;
+  padding: 0.12rem 0.38rem;
+  border: 2px solid #111;
+  transform: rotate(4deg);
+  pointer-events: none;
+  box-shadow: 2px 2px 0 #111;
+}
+
+/* Vintage Binder: classic 3-ring binder punch edge on Binder Sheets & Set Cards */
+:root[data-quirks="1"][data-style="vintage"] .binder-sheet,
+:root[data-quirks="1"][data-style="vintage"] .set-card {
+  padding-inline-start: 2.1rem;
+  position: relative;
+  background-image:
+    radial-gradient(circle at 14px 22%, var(--bg) 6px, var(--border-strong) 6.5px, var(--border-strong) 8px, transparent 8.5px),
+    radial-gradient(circle at 14px 50%, var(--bg) 6px, var(--border-strong) 6.5px, var(--border-strong) 8px, transparent 8.5px),
+    radial-gradient(circle at 14px 78%, var(--bg) 6px, var(--border-strong) 6.5px, var(--border-strong) 8px, transparent 8.5px),
+    linear-gradient(90deg, color-mix(in oklab, var(--accent) 14%, var(--surface-subtle)) 26px, transparent 26px);
+}
+
+/* Pro Grader: PSA / TAG-style slab header bar on Gallery tiles & Filmstrip cards */
+:root[data-quirks="1"][data-style="terminal"] .binder-tile::before,
+:root[data-quirks="1"][data-style="terminal"] .filmstrip-card::before {
+  content: "SLAB CERT // RINKBOX GRADED SPEC";
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 0.2rem 0.45rem;
+  margin: -0.75rem -0.75rem 0.55rem;
+  background: var(--accent);
+  color: var(--accent-text);
+  border-bottom: 1px solid var(--border-strong);
+}
+:root[data-quirks="1"][data-style="terminal"] .filmstrip-card::before {
+  margin: -0.45rem -0.45rem 0.35rem;
+  content: "CERT // SLAB";
+}
+
+/* Arena Glass: subtle prismatic foil sheen on Gallery tiles */
+:root[data-quirks="1"][data-style="glass"] .binder-tile {
+  background-image: linear-gradient(
+    130deg,
+    color-mix(in oklab, var(--accent) 7%, transparent) 0%,
+    transparent 38%,
+    color-mix(in oklab, #f472b6 8%, transparent) 68%,
+    transparent 100%
+  );
+}
+
+/* ==========================================================================
+   Clean Print Mode for Physical Box / Shelf Labels
+   ========================================================================== */
+@media print {
+  body.printing-box-labels > *:not(main),
+  body.printing-box-labels .intake-card,
+  body.printing-box-labels .workspace-nav,
+  body.printing-box-labels #panel-inventory,
+  body.printing-box-labels #panel-sets,
+  body.printing-box-labels #panel-pc,
+  body.printing-box-labels .sets-intro,
+  body.printing-box-labels #binder-map-view,
+  body.printing-box-labels .box-labels-bar,
+  body.printing-box-labels .no-print {
+    display: none !important;
+  }
+  body.printing-box-labels #panel-binders,
+  body.printing-box-labels #box-labels-view {
+    display: block !important;
+  }
+  body.printing-box-labels .box-labels-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+  body.printing-box-labels .box-label-card {
+    border: 2px dashed #000;
+    color: #000;
+    background: #fff;
+  }
+}
+
+@media (max-width: 960px) {
+  .binder-workspace,
+  .trade-builder-grid,
+  .wrapped-charts-grid,
+  .insp-photos-grid,
+  .inspector-controls {
+    grid-template-columns: 1fr;
+  }
+}

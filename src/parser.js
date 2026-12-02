@@ -201,9 +201,19 @@ export const CSV_COLUMNS = [
   'is_fav',
   'is_sentimental',
   'is_blah',
+  'status',
+  'mail_note',
   'condition',
+  'flaws',
+  'grade_candidate',
+  'grade_service',
   'graded',
   'location',
+  'binder_name',
+  'binder_page',
+  'binder_slot',
+  'paid_price',
+  'source',
   'est_value',
   'distinct_reason',
   'notes'
@@ -217,6 +227,7 @@ export function cardsToCsv(cards, { dupesOnly = false } = {}) {
     if (dupesOnly && extras <= 0 && !c.for_trade) continue;
     const row = CSV_COLUMNS.map((col) => {
       if (col === 'extras') return csvEscape(extras);
+      if (col === 'flaws') return csvEscape(Array.isArray(c.flaws) ? c.flaws.join('; ') : '');
       return csvEscape(c[col]);
     });
     lines.push(row.join(','));
@@ -324,9 +335,21 @@ export function parseCsv(text) {
       is_fav: toBool(pick(obj, 'is_fav', 'fav', 'favorite', 'favourite')),
       is_sentimental: toBool(pick(obj, 'is_sentimental', 'sentimental')),
       is_blah: toBool(pick(obj, 'is_blah', 'blah')),
+      status: pick(obj, 'status', 'card_status') || 'Owned',
+      mail_note: pick(obj, 'mail_note', 'tracking', 'mail'),
       condition: pick(obj, 'condition', 'cond'),
+      flaws: pick(obj, 'flaws', 'surface_flaws')
+        ? pick(obj, 'flaws', 'surface_flaws').split(/[;|]/).map((s) => s.trim()).filter(Boolean)
+        : [],
+      grade_candidate: toBool(pick(obj, 'grade_candidate', 'to_grade')),
+      grade_service: pick(obj, 'grade_service', 'grading_service'),
       graded: pick(obj, 'graded', 'grade', 'slab'),
       location: pick(obj, 'location', 'box', 'binder', 'storage'),
+      binder_name: pick(obj, 'binder_name'),
+      binder_page: pick(obj, 'binder_page') || null,
+      binder_slot: pick(obj, 'binder_slot') || null,
+      paid_price: pick(obj, 'paid_price', 'paid', 'cost') || null,
+      source: pick(obj, 'source', 'acquired_from'),
       est_value: pick(obj, 'est_value', 'value', 'price') || null,
       distinct_reason: pick(obj, 'distinct_reason', 'not_a_dupe', 'difference'),
       notes: pick(obj, 'notes', 'note', 'comments')

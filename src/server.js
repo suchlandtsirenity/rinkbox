@@ -184,6 +184,69 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
         return sendJson(res, 200, store.getNeedsSupplies());
       }
 
+      if (pathname === '/api/binders' && method === 'GET') {
+        return sendJson(res, 200, store.getBindersOverview());
+      }
+
+      if (pathname === '/api/binders' && method === 'PUT') {
+        const body = await readJson(req);
+        return sendJson(res, 200, store.saveBinders(body.binders || body));
+      }
+
+      if (pathname === '/api/box-labels' && method === 'GET') {
+        return sendJson(res, 200, store.getBoxLabels());
+      }
+
+      if (pathname === '/api/rainbows' && method === 'GET') {
+        return sendJson(res, 200, store.getRainbowsOverview());
+      }
+
+      if (pathname === '/api/rainbows' && method === 'PUT') {
+        const body = await readJson(req);
+        return sendJson(res, 200, store.saveRainbows(body.rainbows || body));
+      }
+
+      if (pathname === '/api/trades' && method === 'GET') {
+        return sendJson(res, 200, store.listTradeSessions());
+      }
+
+      if (pathname === '/api/trades' && method === 'POST') {
+        const body = await readJson(req);
+        const session = store.saveTradeSession(body);
+        if (!session) return sendError(res, 404, 'Trade session not found.');
+        return sendJson(res, body.id ? 200 : 201, { session });
+      }
+
+      const tradeCompleteMatch = pathname.match(/^\/api\/trades\/(\d+)\/complete$/);
+      if (tradeCompleteMatch && method === 'POST') {
+        try {
+          const result = store.completeTradeSession(Number(tradeCompleteMatch[1]));
+          if (!result) return sendError(res, 404, 'Trade session not found.');
+          return sendJson(res, 200, result);
+        } catch (err) {
+          return sendError(res, err.status || 400, err.message);
+        }
+      }
+
+      const tradeMatch = pathname.match(/^\/api\/trades\/(\d+)$/);
+      if (tradeMatch && method === 'DELETE') {
+        const deleted = store.deleteTradeSession(Number(tradeMatch[1]));
+        if (!deleted) return sendError(res, 404, 'Trade session not found.');
+        return sendJson(res, 200, { deleted });
+      }
+
+      if (pathname === '/api/stats/wrapped' && method === 'GET') {
+        return sendJson(res, 200, store.getCollectionWrapped());
+      }
+
+      if (pathname === '/api/cards/random' && method === 'GET') {
+        const card = store.getRandomCard({
+          pool: searchParams.get('pool') || 'all',
+          excludeId: searchParams.get('excludeId') || null
+        });
+        return sendJson(res, 200, { card: card || null });
+      }
+
       if (pathname === '/api/matches' && method === 'GET') {
         const matches = store.findMatches({
           season: searchParams.get('season') || '',
@@ -200,6 +263,7 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
         const result = store.listCards({
           q: searchParams.get('q') || '',
           view: searchParams.get('view') || 'all',
+          status: searchParams.get('status') || '',
           season: searchParams.get('season') || '',
           set_family: searchParams.get('set_family') || '',
           set_name: searchParams.get('set_name') || '',
@@ -275,6 +339,30 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
         const id = Number(flagsMatch[1]);
         const body = await readJson(req);
         const card = store.toggleCardFlags(id, body);
+        if (!card) return sendError(res, 404, 'Card not found.');
+        return sendJson(res, 200, { card });
+      }
+
+      const historyMatch = pathname.match(/^\/api\/cards\/(\d+)\/history$/);
+      if (historyMatch && method === 'GET') {
+        const id = Number(historyMatch[1]);
+        return sendJson(res, 200, { history: store.getCardHistory(id) });
+      }
+
+      const statusMatch = pathname.match(/^\/api\/cards\/(\d+)\/status$/);
+      if (statusMatch && method === 'POST') {
+        const id = Number(statusMatch[1]);
+        const body = await readJson(req);
+        const card = store.setCardStatus(id, body.status || 'Owned', body.mail_note);
+        if (!card) return sendError(res, 404, 'Card not found.');
+        return sendJson(res, 200, { card });
+      }
+
+      const binderSlotMatch = pathname.match(/^\/api\/cards\/(\d+)\/binder-slot$/);
+      if (binderSlotMatch && method === 'POST') {
+        const id = Number(binderSlotMatch[1]);
+        const body = await readJson(req);
+        const card = store.assignBinderSlot(id, body || {});
         if (!card) return sendError(res, 404, 'Card not found.');
         return sendJson(res, 200, { card });
       }

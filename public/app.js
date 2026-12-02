@@ -19,7 +19,9 @@ import {
   getMemberStockDefault,
   inferCardFormat,
   parsePlayersList,
-  generateSeasons
+  generateSeasons,
+  SURFACE_FLAWS,
+  ACQUISITION_SOURCES
 } from './shared-data.js';
 import {
   isTokenForgeJson,
@@ -27,6 +29,9 @@ import {
   parseTokenForgeCss,
   exportToTokenForgeJson
 } from './tokenforge-bridge.js';
+import { initStudioModules } from './studio-modules.js';
+
+let studio = null;
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -202,7 +207,9 @@ const DEFAULT_UI_PREFS = {
   showColStock: true,
   showColProt: true,
   showColBox: true,
-  autoHideHeader: true
+  autoHideHeader: true,
+  styleQuirks: true,
+  financeMode: false
 };
 
 const ALL_CUSTOM_COLOR_VARS = [
@@ -323,6 +330,12 @@ function applyUiPrefs() {
     $('.app-header')?.classList.remove('is-hidden');
   }
 
+  if (uiPrefs.styleQuirks !== false) root.dataset.quirks = '1';
+  else delete root.dataset.quirks;
+
+  if (uiPrefs.financeMode) root.dataset.finance = '1';
+  else delete root.dataset.finance;
+
   const table = $('#cards-table');
   if (table) {
     table.classList.toggle('hide-col-stock', !uiPrefs.showColStock);
@@ -351,6 +364,8 @@ function applyUiPrefs() {
   if ($('#opt-col-prot')) $('#opt-col-prot').checked = Boolean(uiPrefs.showColProt);
   if ($('#opt-col-box')) $('#opt-col-box').checked = Boolean(uiPrefs.showColBox);
   if ($('#opt-auto-hide-header')) $('#opt-auto-hide-header').checked = Boolean(uiPrefs.autoHideHeader);
+  if ($('#opt-style-quirks')) $('#opt-style-quirks').checked = uiPrefs.styleQuirks !== false;
+  if ($('#opt-finance-mode')) $('#opt-finance-mode').checked = Boolean(uiPrefs.financeMode);
 
   if (state.cards.length) {
     $('#table-wrapper').hidden = uiPrefs.layout !== 'table';
@@ -642,7 +657,9 @@ function setupThemeControl() {
     ['#opt-col-stock', 'showColStock'],
     ['#opt-col-prot', 'showColProt'],
     ['#opt-col-box', 'showColBox'],
-    ['#opt-auto-hide-header', 'autoHideHeader']
+    ['#opt-auto-hide-header', 'autoHideHeader'],
+    ['#opt-style-quirks', 'styleQuirks'],
+    ['#opt-finance-mode', 'financeMode']
   ]) {
     $(id)?.addEventListener('change', (e) => {
       uiPrefs[key] = e.target.checked;
@@ -808,6 +825,14 @@ function initStaticInputs() {
   $('#dl-teams').innerHTML = NHL_TEAMS.map(
     (t) => `<option value="${t.code}">${escapeHtml(t.name)}</option>`
   ).join('');
+  if ($('#dl-sources')) {
+    $('#dl-sources').innerHTML = ACQUISITION_SOURCES.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
+  }
+  if ($('#ed-flaws-group')) {
+    $('#ed-flaws-group').innerHTML = SURFACE_FLAWS.map(
+      (f) => `<label class="toggle-chip"><input type="checkbox" name="ed-flaw" value="${escapeHtml(f)}"><span>${escapeHtml(f)}</span></label>`
+    ).join('');
+  }
   $('#dl-variants').innerHTML = COMMON_VARIANTS.map((v) => `<option value="${escapeHtml(v)}"></option>`).join('');
   $('#dl-sets').innerHTML = POPULAR_SETS.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
 
@@ -1088,13 +1113,19 @@ function renderDupeRadar() {
       const thumb = m.photo_front
         ? `<img src="/photos/${encodeURIComponent(m.photo_front)}" alt="" class="dupe-match-thumb">`
         : '';
+      const statusPill =
+        m.status === 'Incoming'
+          ? `<span class="badge badge-incoming">✉ INCOMING (In Mail${m.mail_note ? ': ' + escapeHtml(m.mail_note) : ''})</span>`
+          : m.status === 'Want'
+            ? `<span class="badge badge-want">☆ ON WANT LIST</span>`
+            : `<span class="badge badge-dupe">Owned ×${m.qty}</span>`;
       return `
         <div class="dupe-match-row">
           <div class="dupe-match-info">
             ${thumb}
             <div>
               <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
-                <span class="badge badge-dupe">Owned ×${m.qty}</span>
+                ${statusPill}
                 <strong>${escapeHtml(label)}</strong>
               </div>
               <div class="dupe-match-specs">${escapeHtml(specs)}</div>
@@ -1172,6 +1203,17 @@ function renderSummary(summary) {
   $('#tab-badge-dupes').textContent = `${s.extra_copies.toLocaleString()} extras`;
   $('#tab-badge-sets').textContent = s.sets_count.toLocaleString();
   $('#tab-badge-needs').textContent = s.needs_upgrade > 0 ? `${s.needs_upgrade} needs` : `${(state.settings.pinned_pcs || []).length} PC`;
+  if ($('#tab-badge-binders')) {
+    const bCount = (state.settings.binders || []).length;
+    const locCount = (summary.facets?.locations || []).length;
+    $('#tab-badge-binders').textContent = bCount > 0 ? `${bCount} Binders` : `${locCount} Boxes`;
+  }
+  if ($('#pill-incoming-count')) {
+    $('#pill-incoming-count').textContent = s.incoming_count > 0 ? `(${s.incoming_count})` : '';
+  }
+  if ($('#pill-want-count')) {
+    $('#pill-want-count').textContent = s.want_count > 0 ? `(${s.want_count})` : '';
+  }
 
   $('#dupes-unique-count').textContent = s.dupe_unique_cards.toLocaleString();
   $('#dupes-extras-count').textContent = s.extra_copies.toLocaleString();
@@ -1219,6 +1261,20 @@ function buildCardBadgesHtml(c) {
   if (c.graded) tags.push(`<span class="badge badge-neutral">${escapeHtml(c.graded)}</span>`);
   if (c.is_pc) tags.push('<span class="badge badge-pc">★ PC</span>');
   if (c.for_trade) tags.push('<span class="badge badge-trade">TRADE</span>');
+  if (c.status === 'Incoming') {
+    tags.push(`<span class="badge badge-incoming" title="${escapeHtml(c.mail_note || 'In the mail')}">✉ Incoming${c.mail_note ? ' · ' + escapeHtml(c.mail_note) : ''}</span>`);
+  } else if (c.status === 'Want') {
+    tags.push(`<span class="badge badge-want" title="${escapeHtml(c.mail_note || 'On Want List')}">☆ Want</span>`);
+  }
+  if (c.grade_candidate) {
+    tags.push(`<span class="badge badge-grade">⬡ Grade${c.grade_service ? ' · ' + escapeHtml(c.grade_service) : ''}</span>`);
+  }
+  if (Array.isArray(c.flaws) && c.flaws.length) {
+    tags.push(`<span class="badge badge-flaw" title="${escapeHtml(c.flaws.join(', '))}">⚠ ${c.flaws.length} flaw${c.flaws.length === 1 ? '' : 's'}</span>`);
+  }
+  if (c.binder_name && c.binder_page && c.binder_slot) {
+    tags.push(`<span class="badge badge-neutral" title="${escapeHtml(c.binder_name)}">Pg ${c.binder_page}·S${c.binder_slot}</span>`);
+  }
   if (c.is_sentimental) tags.push('<span class="badge badge-sent">✦ Sentimental</span>');
   if (c.is_blah) tags.push('<span class="badge badge-blah">~ Blah</span>');
   if (c.distinct_reason) tags.push(`<span class="badge badge-distinct" title="Marked Not a Dupe">≠ ${escapeHtml(c.distinct_reason)}</span>`);
@@ -1327,6 +1383,11 @@ function buildCardRow(c, index) {
     <td class="col-actions">
       <div class="row-actions">
         ${buildVibeButtonsHtml(c, true)}
+        ${
+          c.status === 'Incoming' || c.status === 'Want'
+            ? `<button type="button" class="btn btn-sm btn-primary" data-mark-owned="${c.id}" title="Flip status to Owned">${c.status === 'Incoming' ? 'Arrived!' : 'Got It!'}</button>`
+            : ''
+        }
         ${state.activeTab === 'dupes' && extras > 0
           ? `<button type="button" class="btn btn-sm btn-secondary" data-qty-delta="-1" data-id="${c.id}" title="Mark one extra copy as traded or sold">−1 Traded</button>`
           : ''}
@@ -2179,7 +2240,11 @@ async function loadPcAndSuppliesView() {
   }
 
   renderPinnedPcBar(pinned);
-  await Promise.all([renderPcDetail(state.activePcPlayer), renderSuppliesList()]);
+  await Promise.all([
+    renderPcDetail(state.activePcPlayer),
+    renderSuppliesList(),
+    studio?.loadRainbowsView ? studio.loadRainbowsView() : Promise.resolve()
+  ]);
 }
 
 function renderPinnedPcBar(pinned) {
@@ -2348,6 +2413,7 @@ async function refreshAll() {
   renderSummary(summary);
   if (state.activeTab === 'sets') await loadSetsView();
   else if (state.activeTab === 'pc') await loadPcAndSuppliesView();
+  else if (state.activeTab === 'binders') await studio?.loadBindersView?.();
   else await loadCards();
 }
 
@@ -2362,15 +2428,19 @@ function switchTab(tab) {
   const invPanel = $('#panel-inventory');
   const setsPanel = $('#panel-sets');
   const pcPanel = $('#panel-pc');
+  const bindersPanel = $('#panel-binders');
 
   invPanel.classList.toggle('is-inactive', tab !== 'inventory' && tab !== 'dupes');
   setsPanel.classList.toggle('is-inactive', tab !== 'sets');
   pcPanel.classList.toggle('is-inactive', tab !== 'pc');
+  if (bindersPanel) bindersPanel.classList.toggle('is-inactive', tab !== 'binders');
 
   if (tab === 'sets') {
     loadSetsView();
   } else if (tab === 'pc') {
     loadPcAndSuppliesView();
+  } else if (tab === 'binders') {
+    studio?.loadBindersView?.();
   } else {
     $('#dupes-banner').hidden = tab !== 'dupes';
     $('#quick-filter-pills').hidden = tab === 'dupes';
@@ -2405,6 +2475,11 @@ function resetCardFieldsAfterAdd() {
   $('#in-serial').value = '';
   $('#in-graded').value = '';
   $('#in-value').value = '';
+  if ($('#in-paid')) $('#in-paid').value = '';
+  if ($('#in-source')) $('#in-source').value = '';
+  if ($('#in-status')) $('#in-status').value = 'Owned';
+  if ($('#in-mail-note')) $('#in-mail-note').value = '';
+  if ($('#in-mail-wrap')) $('#in-mail-wrap').hidden = true;
   $('#in-plate-color').value = '';
   $('#in-plate-color-wrap').hidden = true;
   for (const id of ['#in-rookie', '#in-auto', '#in-mem', '#in-plate', '#in-insert', '#in-pc', '#in-trade', '#in-fav', '#in-sentimental', '#in-blah']) {
@@ -2480,6 +2555,10 @@ async function submitIntakeCard({ forceSeparate = false, distinctReason = '' } =
     condition: $('#in-condition').value,
     location: $('#in-location').value.trim(),
     est_value: $('#in-value').value,
+    paid_price: $('#in-paid')?.value || '',
+    source: $('#in-source')?.value.trim() || '',
+    status: $('#in-status')?.value || 'Owned',
+    mail_note: $('#in-mail-note')?.value.trim() || '',
     is_rookie: $('#in-rookie').checked ? 1 : 0,
     is_auto: $('#in-auto').checked ? 1 : 0,
     is_mem: $('#in-mem').checked ? 1 : 0,
@@ -2573,7 +2652,17 @@ function populateAndShowEdit(c) {
   $('#ed-condition').value = c.condition || 'NM-MT';
   $('#ed-graded').value = c.graded || '';
   $('#ed-location').value = c.location || '';
+  if ($('#ed-status')) $('#ed-status').value = c.status || 'Owned';
+  if ($('#ed-mail-note')) $('#ed-mail-note').value = c.mail_note || '';
   $('#ed-value').value = c.est_value ?? '';
+  if ($('#ed-paid')) $('#ed-paid').value = c.paid_price ?? '';
+  if ($('#ed-source')) $('#ed-source').value = c.source || '';
+  if ($('#ed-grade-candidate')) $('#ed-grade-candidate').checked = Boolean(c.grade_candidate);
+  if ($('#ed-grade-service')) $('#ed-grade-service').value = c.grade_service || '';
+  const flawSet = new Set(Array.isArray(c.flaws) ? c.flaws : []);
+  for (const cb of $$('input[name="ed-flaw"]')) {
+    cb.checked = flawSet.has(cb.value);
+  }
   if ($('#ed-distinct-reason')) $('#ed-distinct-reason').value = c.distinct_reason || '';
   $('#ed-notes').value = c.notes || '';
   $('#ed-rookie').checked = Boolean(c.is_rookie);
@@ -2592,6 +2681,24 @@ function populateAndShowEdit(c) {
   renderEditPhotoPreview('back', c.photo_back);
   $('#ed-photo-front-input').value = '';
   $('#ed-photo-back-input').value = '';
+
+  const histEl = $('#ed-history-list');
+  if (histEl) {
+    histEl.innerHTML = '<span class="muted">Loading history...</span>';
+    api(`/api/cards/${c.id}/history`)
+      .then(({ history }) => {
+        if (!history || !history.length) {
+          histEl.innerHTML = '<span class="muted">No history entries yet.</span>';
+          return;
+        }
+        histEl.innerHTML = history
+          .map((h) => `<div class="history-item"><span>${escapeHtml(h.summary)}</span><time class="muted">${escapeHtml(String(h.created_at || '').slice(0, 16).replace('T', ' '))}</time></div>`)
+          .join('');
+      })
+      .catch(() => {
+        histEl.innerHTML = '<span class="muted">Could not load history.</span>';
+      });
+  }
 
   $('#edit-dialog').showModal();
 }
@@ -2736,9 +2843,21 @@ function wireEvents() {
   $('#in-auto').addEventListener('change', (e) => {
     $('#in-sig-wrap').hidden = !e.target.checked;
   });
+  $('#in-status')?.addEventListener('change', (e) => {
+    if ($('#in-mail-wrap')) $('#in-mail-wrap').hidden = e.target.value === 'Owned';
+  });
 
-  // Global delegated handlers for Vibe Toggles, Front/Back Flip, and Quick Photo Upload
+  // Global delegated handlers for Vibe Toggles, Status Arrived, Front/Back Flip, and Quick Photo Upload
   document.addEventListener('click', async (e) => {
+    const ownedBtn = e.target.closest('[data-mark-owned]');
+    if (ownedBtn) {
+      const id = Number(ownedBtn.dataset.markOwned);
+      await api(`/api/cards/${id}/status`, { method: 'POST', body: { status: 'Owned' } });
+      await refreshAll();
+      showToast('Marked as Owned! Logged in Audit Trail.');
+      return;
+    }
+
     const flagBtn = e.target.closest('[data-toggle-flag]');
     if (flagBtn) {
       const id = Number(flagBtn.dataset.id);
@@ -3370,7 +3489,14 @@ function wireEvents() {
       condition: $('#ed-condition').value,
       graded: $('#ed-graded').value.trim(),
       location: $('#ed-location').value.trim(),
+      status: $('#ed-status') ? $('#ed-status').value : 'Owned',
+      mail_note: $('#ed-mail-note') ? $('#ed-mail-note').value.trim() : '',
       est_value: $('#ed-value').value === '' ? null : $('#ed-value').value,
+      paid_price: $('#ed-paid') && $('#ed-paid').value !== '' ? $('#ed-paid').value : null,
+      source: $('#ed-source') ? $('#ed-source').value.trim() : '',
+      grade_candidate: $('#ed-grade-candidate')?.checked ? 1 : 0,
+      grade_service: $('#ed-grade-service') ? $('#ed-grade-service').value : '',
+      flaws: $$('input[name="ed-flaw"]:checked').map((cb) => cb.value),
       distinct_reason: $('#ed-distinct-reason') ? $('#ed-distinct-reason').value.trim() : '',
       notes: $('#ed-notes').value.trim(),
       is_rookie: $('#ed-rookie').checked ? 1 : 0,
@@ -3783,6 +3909,20 @@ async function init() {
   setupSortableTable();
   loadStickyIntake();
   wireEvents();
+  studio = initStudioModules({
+    api,
+    state,
+    uiPrefsRef: () => uiPrefs,
+    $,
+    $$,
+    escapeHtml,
+    formatMoney,
+    showToast,
+    refreshAll,
+    openEditDialog,
+    switchTab,
+    loadCards
+  });
   await refreshAll();
 }
 

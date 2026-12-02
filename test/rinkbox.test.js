@@ -809,3 +809,242 @@ test('Token Forge bridge supports bidirectional JSON & CSS import/export with st
   assert.equal(parsedCss.customTokens['--font-display'], "'Space Grotesk', sans-serif");
   assert.equal(parsedCss.customTokens['--radius'], '18px');
 });
+
+test('Status/Mail tracker, Audit Trail, Flaws/Grading Prep, Finance, and CSV roundtrip', async () => {
+  const { server, store } = createAppServer({ dbPath: ':memory:' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Add an Incoming Mail card with flaws, grading prep, and finance fields
+    const r1 = await fetch(`${base}/api/cards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        season: '2023-24',
+        set_name: 'O-Pee-Chee Platinum',
+        card_number: '214',
+        player: 'Connor Zary',
+        team: 'CGY',
+        variant: 'Arctic Freeze',
+        serial_number: '12/99',
+        status: 'Incoming',
+        mail_note: 'COMC Shipment #44',
+        flaws: ['Chrome curl', 'Off-center'],
+        grade_candidate: 1,
+        grade_service: 'TAG',
+        paid_price: 24.5,
+        est_value: 45,
+        source: 'COMC',
+        location: 'Sorting Tray',
+        is_pc: 1
+      })
+    });
+    assert.equal(r1.status, 201);
+    const c1 = (await r1.json()).card;
+    assert.equal(c1.status, 'Incoming');
+    assert.equal(c1.mail_note, 'COMC Shipment #44');
+    assert.deepEqual(c1.flaws, ['Chrome curl', 'Off-center']);
+    assert.equal(c1.grade_candidate, 1);
+    assert.equal(c1.grade_service, 'TAG');
+    assert.equal(c1.paid_price, 24.5);
+    assert.equal(c1.source, 'COMC');
+
+    // Filter by incoming & grade_candidates views
+    const incList = store.listCards({ view: 'incoming' });
+    assert.equal(incList.total, 1);
+    const gradeList = store.listCards({ view: 'grade_candidates' });
+    assert.equal(gradeList.total, 1);
+
+    // 2. Flip Incoming -> Owned and move box to trigger Audit Trail entries
+    const stRes = await fetch(`${base}/api/cards/${c1.id}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'Owned' })
+    });
+    assert.equal(stRes.status, 200);
+    assert.equal((await stRes.json()).card.status, 'Owned');
+
+    await fetch(`${base}/api/cards/${c1.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ location: 'Zary PC Box', holder: 'Mag-Touch' })
+    });
+
+    const histRes = await fetch(`${base}/api/cards/${c1.id}/history`);
+    assert.equal(histRes.status, 200);
+    const { history } = await histRes.json();
+    assert.ok(history.length >= 3);
+    assert.ok(history.some((h) => h.summary.includes('Incoming → Owned')));
+    assert.ok(history.some((h) => h.summary.includes('Moved: Sorting Tray → Zary PC Box')));
+
+    // 3. CSV roundtrip preserves status, flaws, grade_candidate, paid_price, source
+    const csv = cardsToCsv(store.exportAll());
+    const parsed = parseCsv(csv);
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].status, 'Owned');
+    assert.deepEqual(parsed[0].flaws, ['Chrome curl', 'Off-center']);
+    assert.equal(parsed[0].grade_candidate, 1);
+    assert.equal(parsed[0].grade_service, 'TAG');
+    assert.equal(Number(parsed[0].paid_price), 24.5);
+    assert.equal(parsed[0].source, 'COMC');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Rainbows, Visual Binder Map (with swap), Box Labels, Trade Sessions, Wrapped Stats & Roulette', async () => {
+  const { server, store } = createAppServer({ dbPath: ':memory:' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // Seed 3 cards
+    const cBase = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'O-Pee-Chee Platinum',
+      card_number: '214',
+      player: 'Connor Zary',
+      team: 'CGY',
+      variant: 'Base',
+      material: 'Chrome',
+      thickness_pt: 55,
+      qty: 3,
+      paid_price: 5,
+      est_value: 10,
+      is_pc: 1,
+      is_fav: 1,
+      location: 'Zary PC Box'
+    }).card;
+
+    const cRainbow = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'O-Pee-Chee Platinum',
+      card_number: '214',
+      player: 'Connor Zary',
+      team: 'CGY',
+      variant: 'Rainbow',
+      status: 'Incoming',
+      is_pc: 1,
+      location: 'Zary PC Box'
+    }).card;
+
+    const cGold = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'O-Pee-Chee Platinum',
+      card_number: '214',
+      player: 'Connor Zary',
+      team: 'CGY',
+      variant: 'Seismic Gold',
+      serial_number: '/50',
+      status: 'Want',
+      is_pc: 1
+    }).card;
+
+    // 1. Rainbow Checklist Builder matches Owned / Incoming / Want / Missing
+    const rbPut = await fetch(`${base}/api/rainbows`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        rainbows: [
+          {
+            id: 'rb-zary',
+            player: 'Connor Zary',
+            season: '2023-24',
+            set_name: 'O-Pee-Chee Platinum',
+            card_number: '214',
+            parallels: ['Base', 'Rainbow', 'Seismic Gold /50', 'Golden Treasures 1/1']
+          }
+        ]
+      })
+    });
+    assert.equal(rbPut.status, 200);
+    const rbData = await rbPut.json();
+    assert.equal(rbData.rainbows.length, 1);
+    const rb = rbData.rainbows[0];
+    assert.equal(rb.stats.owned, 1);
+    assert.equal(rb.stats.incoming, 1);
+    assert.equal(rb.stats.want, 1);
+    assert.equal(rb.stats.missing, 1);
+    assert.equal(rb.stats.pct, 25);
+
+    // 2. Visual Binder Page Map placement & swap
+    await fetch(`${base}/api/binders`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        binders: [{ id: 'b1', name: 'Zary Binder', layout: '3x3', pages: 5, placeholders: { '1-3': 'Hunting Gold /50' } }]
+      })
+    });
+    await fetch(`${base}/api/cards/${cBase.id}/binder-slot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ binder_name: 'Zary Binder', binder_page: 1, binder_slot: 1 })
+    });
+    await fetch(`${base}/api/cards/${cRainbow.id}/binder-slot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ binder_name: 'Zary Binder', binder_page: 1, binder_slot: 2 })
+    });
+    // Swap cRainbow into slot 1 -> cBase moves to slot 2!
+    await fetch(`${base}/api/cards/${cRainbow.id}/binder-slot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ binder_name: 'Zary Binder', binder_page: 1, binder_slot: 1, swap: true })
+    });
+    assert.equal(store.getCard(cRainbow.id).binder_slot, 1);
+    assert.equal(store.getCard(cBase.id).binder_slot, 2);
+
+    // 3. Printable Box Labels
+    const boxRes = await fetch(`${base}/api/box-labels`);
+    assert.equal(boxRes.status, 200);
+    const { labels } = await boxRes.json();
+    const zaryBox = labels.find((l) => l.location === 'Zary PC Box');
+    assert.ok(zaryBox);
+    assert.equal(zaryBox.code, 'RB-ZARY-PC-BO');
+    assert.equal(zaryBox.extra_dupes, 2);
+
+    // 4. Trade Session Builder + atomic completion
+    const trCreate = await fetch(`${base}/api/trades`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Trade w/ Alex',
+        partner: 'Reddit',
+        items: [{ card_id: cBase.id, qty: 2 }]
+      })
+    });
+    assert.equal(trCreate.status, 201);
+    const { session } = await trCreate.json();
+
+    const trDone = await fetch(`${base}/api/trades/${session.id}/complete`, { method: 'POST' });
+    assert.equal(trDone.status, 200);
+    assert.equal(store.getCard(cBase.id).qty, 1); // 3 - 2 = 1
+
+    // Double complete rejected with 409
+    const trAgain = await fetch(`${base}/api/trades/${session.id}/complete`, { method: 'POST' });
+    assert.equal(trAgain.status, 409);
+
+    // 5. Collection Wrapped Stats & Binder Roulette
+    const wrapRes = await fetch(`${base}/api/stats/wrapped`);
+    assert.equal(wrapRes.status, 200);
+    const wrapped = await wrapRes.json();
+    assert.equal(wrapped.totals.unique_owned, 1);
+    assert.equal(wrapped.totals.evil_allure_chrome, 1);
+    assert.equal(wrapped.totals.incoming, 1);
+    assert.equal(wrapped.totals.want, 1);
+    assert.equal(wrapped.finance.total_paid, 5);
+    assert.equal(wrapped.finance.total_est, 10);
+    assert.equal(wrapped.finance.net_delta, 5);
+
+    const roulRes = await fetch(`${base}/api/cards/random?pool=fav`);
+    assert.equal(roulRes.status, 200);
+    const { card: roulCard } = await roulRes.json();
+    assert.equal(roulCard.id, cBase.id);
+    assert.ok(cGold.id > 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
