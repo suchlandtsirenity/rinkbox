@@ -5,10 +5,13 @@ import {
   COMMON_VARIANTS,
   CARD_MATERIALS,
   PT_SIZES,
+  SLEEVE_TYPES,
+  HOLDER_TYPES,
   PROTECTION_TYPES,
   DEFAULT_SETTINGS,
   evaluateProtectionRules,
   findProductFamily,
+  formatProtection,
   getMemberStockDefault,
   inferCardFormat,
   parsePlayersList,
@@ -200,10 +203,10 @@ function ptOptionsHtml(firstOpt) {
   return opts.join('');
 }
 
-function protectionOptionsHtml(firstOpt) {
+function listOptionsHtml(list, firstOpt) {
   const opts = firstOpt ? [`<option value="${firstOpt.value}">${escapeHtml(firstOpt.label)}</option>`] : [];
-  for (const p of PROTECTION_TYPES) {
-    opts.push(`<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`);
+  for (const item of list) {
+    opts.push(`<option value="${escapeHtml(item)}">${escapeHtml(item)}</option>`);
   }
   return opts.join('');
 }
@@ -228,13 +231,22 @@ function initStaticInputs() {
   $('#cfg-def-pt').innerHTML = ptOptionsHtml(null);
   $('#be-pt').innerHTML = ptOptionsHtml({ value: '', label: '(no change)' });
 
-  $('#in-protection').innerHTML = protectionOptionsHtml({ value: 'Auto', label: 'Auto (By my rules)' });
-  $('#in-target-protection').innerHTML = protectionOptionsHtml({ value: '', label: 'None (Already good)' });
-  $('#ed-protection').innerHTML = protectionOptionsHtml(null);
-  $('#ed-target-protection').innerHTML = protectionOptionsHtml({ value: '', label: 'None (Already good)' });
-  $('#cfg-def-protection').innerHTML = protectionOptionsHtml(null);
-  $('#rl-protection').innerHTML = protectionOptionsHtml(null);
-  $('#be-protection').innerHTML = protectionOptionsHtml({ value: '', label: '(no change)' });
+  $('#in-sleeve').innerHTML = listOptionsHtml(SLEEVE_TYPES, { value: 'Auto', label: 'Auto (By rules)' });
+  $('#in-holder').innerHTML = listOptionsHtml(HOLDER_TYPES, { value: 'Auto', label: 'Auto (By rules)' });
+  $('#in-target-protection').innerHTML = listOptionsHtml(PROTECTION_TYPES, { value: '', label: 'None (Already good)' });
+
+  $('#ed-sleeve').innerHTML = listOptionsHtml(SLEEVE_TYPES, null);
+  $('#ed-holder').innerHTML = listOptionsHtml(HOLDER_TYPES, null);
+  $('#ed-target-protection').innerHTML = listOptionsHtml(PROTECTION_TYPES, { value: '', label: 'None (Already good)' });
+
+  $('#cfg-def-sleeve').innerHTML = listOptionsHtml(SLEEVE_TYPES, null);
+  $('#cfg-def-holder').innerHTML = listOptionsHtml(HOLDER_TYPES, null);
+
+  $('#rl-sleeve').innerHTML = listOptionsHtml(SLEEVE_TYPES, { value: '', label: '(leave to other rules)' });
+  $('#rl-holder').innerHTML = listOptionsHtml(HOLDER_TYPES, { value: '', label: '(leave to other rules)' });
+
+  $('#be-sleeve').innerHTML = listOptionsHtml(SLEEVE_TYPES, { value: '', label: '(no change)' });
+  $('#be-holder').innerHTML = listOptionsHtml(HOLDER_TYPES, { value: '', label: '(no change)' });
   $('#be-target-protection').innerHTML =
     '<option value="__unchanged__">(no change)</option>' +
     '<option value="">Clear upgrade flag</option>' +
@@ -396,15 +408,11 @@ function updateIntakeLiveHints() {
   renderSetFamilyStrip();
   updateSubsetDatalist();
 
-  const hint = $('#in-auto-prot-hint');
-  if ($('#in-protection').value === 'Auto') {
-    const rec = previewCard.graded
-      ? { protection: 'Graded Slab' }
-      : evaluateProtectionRules(previewCard, state.settings);
-    hint.textContent = `→ ${rec.protection} (${effectivePt}pt)`;
-  } else {
-    hint.textContent = '';
-  }
+  const rec = evaluateProtectionRules(previewCard, state.settings);
+  const sleeveHint = $('#in-auto-sleeve-hint');
+  const holderHint = $('#in-auto-holder-hint');
+  sleeveHint.textContent = $('#in-sleeve').value === 'Auto' ? `→ ${rec.sleeve}` : '';
+  holderHint.textContent = $('#in-holder').value === 'Auto' ? `→ ${rec.holder}` : '';
 
   // Update placeholder on material/pt first option to show what Auto resolves to
   const matAutoOpt = $('#in-material').options[0];
@@ -831,10 +839,18 @@ function describeRuleMatch(m = {}) {
   return bits.length ? bits.join(' + ') : 'Any card';
 }
 
+function describeRuleOutput(r) {
+  const out = [];
+  if (r.sleeve) out.push(`Sleeve: ${r.sleeve}`);
+  if (r.holder) out.push(`Case: ${r.holder}`);
+  if (!out.length && r.protection) out.push(r.protection);
+  return out.join(' + ') || '—';
+}
+
 function renderRulesList() {
   const list = $('#rules-list');
   if (!state.draftRules.length) {
-    list.innerHTML = '<p class="muted">No custom rules yet — all cards will use your Fallback Protection.</p>';
+    list.innerHTML = '<p class="muted">No custom rules yet — all cards will use your Fallback Sleeve &amp; Case.</p>';
     return;
   }
   list.innerHTML = state.draftRules
@@ -845,7 +861,7 @@ function renderRulesList() {
           <input type="checkbox" data-rule-toggle="${idx}" ${r.enabled !== false ? 'checked' : ''} aria-label="Enable rule">
           <strong>${idx + 1}. ${escapeHtml(r.name || describeRuleMatch(r.match))}</strong>
           <span class="muted">(${escapeHtml(describeRuleMatch(r.match))})</span>
-          <span class="badge badge-trade">→ ${escapeHtml(r.protection)}</span>
+          <span class="badge badge-trade">→ ${escapeHtml(describeRuleOutput(r))}</span>
         </div>
         <div class="rule-item-actions">
           <button type="button" class="btn btn-ghost btn-sm" data-rule-up="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="Move rule up">↑</button>
@@ -863,7 +879,8 @@ function openRulesDialog() {
   $('#cfg-def-condition').value = base.condition || 'NM-MT';
   $('#cfg-def-material').value = base.material || 'Standard';
   $('#cfg-def-pt').value = String(base.thickness_pt || 35);
-  $('#cfg-def-protection').value = base.protection || 'Inner Sleeve';
+  $('#cfg-def-sleeve').value = base.sleeve || 'Inner Sleeve';
+  $('#cfg-def-holder').value = base.holder || 'None';
   $('#cfg-def-location').value = base.location || '';
   state.draftRules = structuredClone(state.settings.protection_rules || []);
   renderRulesList();
@@ -871,12 +888,16 @@ function openRulesDialog() {
 }
 
 async function saveRulesFromDialog() {
+  const sleeve = $('#cfg-def-sleeve').value;
+  const holder = $('#cfg-def-holder').value;
   const nextSettings = {
     base_defaults: {
       condition: $('#cfg-def-condition').value,
       material: $('#cfg-def-material').value,
       thickness_pt: Number($('#cfg-def-pt').value) || 35,
-      protection: $('#cfg-def-protection').value,
+      sleeve,
+      holder,
+      protection: formatProtection(sleeve, holder),
       location: $('#cfg-def-location').value.trim()
     },
     protection_rules: state.draftRules
@@ -903,34 +924,38 @@ function renderBulkLinesTable(cards) {
   const tbody = $('#bulk-lines-tbody');
   const matOpts = CARD_MATERIALS.map((m) => `<option value="${escapeHtml(m.value)}">${escapeHtml(m.value)}</option>`).join('');
   const ptOpts = PT_SIZES.map((p) => `<option value="${p.pt}">${p.label}</option>`).join('');
-  const protOpts = PROTECTION_TYPES.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
-  const targetOpts = '<option value="">—</option>' + protOpts;
+  const sleeveOpts = SLEEVE_TYPES.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+  const holderOpts = HOLDER_TYPES.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+  const targetOpts =
+    '<option value="">—</option>' +
+    PROTECTION_TYPES.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
 
   tbody.innerHTML = cards
     .map(
       (c) => `
       <tr data-line-id="${c.id}">
-        <td style="width:72px"><input data-field="card_number" value="${escapeHtml(c.card_number)}"></td>
-        <td style="min-width:170px"><input data-field="player" value="${escapeHtml(c.player)}"></td>
-        <td style="min-width:110px"><input data-field="variant" value="${escapeHtml(c.variant)}"></td>
-        <td style="min-width:115px"><select data-field="material">${matOpts}</select></td>
-        <td style="width:82px"><select data-field="thickness_pt">${ptOpts}</select></td>
-        <td style="min-width:125px"><select data-field="protection">${protOpts}</select></td>
-        <td style="min-width:115px"><select data-field="target_protection">${targetOpts}</select></td>
-        <td style="min-width:115px"><input data-field="location" list="dl-locations" value="${escapeHtml(c.location)}"></td>
-        <td style="width:62px"><input data-field="qty" type="number" min="1" value="${c.qty}"></td>
+        <td style="width:70px"><input data-field="card_number" value="${escapeHtml(c.card_number)}"></td>
+        <td style="min-width:165px"><input data-field="player" value="${escapeHtml(c.player)}"></td>
+        <td style="min-width:105px"><input data-field="variant" value="${escapeHtml(c.variant)}"></td>
+        <td style="min-width:110px"><select data-field="material">${matOpts}</select></td>
+        <td style="width:78px"><select data-field="thickness_pt">${ptOpts}</select></td>
+        <td style="min-width:115px"><select data-field="sleeve">${sleeveOpts}</select></td>
+        <td style="min-width:115px"><select data-field="holder">${holderOpts}</select></td>
+        <td style="min-width:110px"><select data-field="target_protection">${targetOpts}</select></td>
+        <td style="min-width:110px"><input data-field="location" list="dl-locations" value="${escapeHtml(c.location)}"></td>
+        <td style="width:58px"><input data-field="qty" type="number" min="1" value="${c.qty}"></td>
       </tr>
     `
     )
     .join('');
 
-  // Set current select values cleanly
   cards.forEach((c) => {
     const row = tbody.querySelector(`tr[data-line-id="${c.id}"]`);
     if (!row) return;
     row.querySelector('[data-field="material"]').value = c.material || 'Standard';
     row.querySelector('[data-field="thickness_pt"]').value = String(c.thickness_pt || 35);
-    row.querySelector('[data-field="protection"]').value = c.protection || 'Inner Sleeve';
+    row.querySelector('[data-field="sleeve"]').value = c.sleeve || 'Inner Sleeve';
+    row.querySelector('[data-field="holder"]').value = c.holder || 'None';
     row.querySelector('[data-field="target_protection"]').value = c.target_protection || '';
   });
 }
@@ -944,10 +969,10 @@ function openBulkEditDialog(cards, title = null, defaultMode = 'batch') {
   $('#bulk-edit-title').textContent = title || `Bulk Edit ${cards.length} Card${cards.length === 1 ? '' : 's'}`;
   $('#bulk-batch-desc').textContent = `Updating ${cards.length} card${cards.length === 1 ? '' : 's'}. Only fields you change below will be modified.`;
 
-  // Reset batch inputs
   $('#be-material').value = '';
   $('#be-pt').value = '';
-  $('#be-protection').value = '';
+  $('#be-sleeve').value = '';
+  $('#be-holder').value = '';
   $('#be-target-protection').value = '__unchanged__';
   $('#be-location').value = '';
   $('#be-condition').value = '';
@@ -1371,7 +1396,8 @@ function resetCardFieldsAfterAdd() {
   $('#in-team').value = '';
   $('#in-variant').value = 'Base';
   $('#in-qty').value = '1';
-  $('#in-protection').value = 'Auto';
+  $('#in-sleeve').value = 'Auto';
+  $('#in-holder').value = 'Auto';
   $('#in-target-protection').value = '';
   $('#in-serial').value = '';
   $('#in-graded').value = '';
@@ -1429,7 +1455,8 @@ async function handleIntakeSubmit(e) {
     variant: $('#in-variant').value.trim() || 'Base',
     material: $('#in-material').value,
     thickness_pt: $('#in-pt').value,
-    protection: $('#in-protection').value,
+    sleeve: $('#in-sleeve').value,
+    holder: $('#in-holder').value,
     target_protection: $('#in-target-protection').value,
     serial_number: $('#in-serial').value.trim(),
     graded: $('#in-graded').value.trim(),
@@ -1505,7 +1532,8 @@ function populateAndShowEdit(c) {
   $('#ed-material').value = c.material || 'Standard';
   $('#ed-pt').value = String(c.thickness_pt || 35);
   $('#ed-plate-color').value = c.plate_color || '';
-  $('#ed-protection').value = c.protection || 'Inner Sleeve';
+  $('#ed-sleeve').value = c.sleeve || 'Inner Sleeve';
+  $('#ed-holder').value = c.holder || 'None';
   $('#ed-target-protection').value = c.target_protection || '';
   $('#ed-serial').value = c.serial_number || '';
   $('#ed-qty').value = c.qty || 1;
@@ -1621,7 +1649,8 @@ function wireEvents() {
   for (const id of [
     '#in-material',
     '#in-pt',
-    '#in-protection',
+    '#in-sleeve',
+    '#in-holder',
     '#in-pc',
     '#in-plate',
     '#in-auto',
@@ -1723,7 +1752,8 @@ function wireEvents() {
   $('#btn-add-zary-template').addEventListener('click', () => {
     $('#rl-player').value = state.activePcPlayer || 'Connor Zary';
     $('#rl-pc').checked = true;
-    $('#rl-protection').value = 'Mag-Touch';
+    $('#rl-sleeve').value = '';
+    $('#rl-holder').value = 'Mag-Touch';
     $('#rl-name').value = `${$('#rl-player').value} PC → Mag-Touch`;
     $('#rl-player').focus();
   });
@@ -1741,15 +1771,22 @@ function wireEvents() {
     if ($('#rl-mem').checked) match.is_mem = true;
     if ($('#rl-rookie').checked) match.is_rookie = true;
 
-    const protection = $('#rl-protection').value;
-    const name = $('#rl-name').value.trim() || `${describeRuleMatch(match)} → ${protection}`;
+    const sleeve = $('#rl-sleeve').value;
+    const holder = $('#rl-holder').value;
+    if (!sleeve && !holder) {
+      showToast('Pick a Sleeve and/or Case/Holder for this rule.');
+      return;
+    }
+    const outLabel = [sleeve, holder].filter(Boolean).join(' + ');
+    const name = $('#rl-name').value.trim() || `${describeRuleMatch(match)} → ${outLabel}`;
 
     state.draftRules.unshift({
       id: `rule-${Date.now().toString(36)}`,
       enabled: true,
       name,
       match,
-      protection
+      sleeve,
+      holder
     });
     $('#add-rule-form').reset();
     renderRulesList();
@@ -1979,7 +2016,8 @@ function wireEvents() {
     const patch = {};
     if ($('#be-material').value) patch.material = $('#be-material').value;
     if ($('#be-pt').value) patch.thickness_pt = Number($('#be-pt').value);
-    if ($('#be-protection').value) patch.protection = $('#be-protection').value;
+    if ($('#be-sleeve').value) patch.sleeve = $('#be-sleeve').value;
+    if ($('#be-holder').value) patch.holder = $('#be-holder').value;
     if ($('#be-target-protection').value !== '__unchanged__') {
       patch.target_protection = $('#be-target-protection').value;
     }
@@ -2013,7 +2051,8 @@ function wireEvents() {
         variant: getVal('variant').trim() || 'Base',
         material: getVal('material'),
         thickness_pt: Number(getVal('thickness_pt')) || 35,
-        protection: getVal('protection'),
+        sleeve: getVal('sleeve'),
+        holder: getVal('holder'),
         target_protection: getVal('target_protection'),
         location: getVal('location').trim(),
         qty: Math.max(1, Number.parseInt(getVal('qty'), 10) || 1)
@@ -2042,7 +2081,8 @@ function wireEvents() {
       material: $('#ed-material').value,
       thickness_pt: Number($('#ed-pt').value) || 35,
       plate_color: $('#ed-plate').checked ? $('#ed-plate-color').value : '',
-      protection: $('#ed-protection').value,
+      sleeve: $('#ed-sleeve').value,
+      holder: $('#ed-holder').value,
       target_protection: $('#ed-target-protection').value,
       serial_number: $('#ed-serial').value.trim(),
       qty: Number.parseInt($('#ed-qty').value, 10) || 1,
@@ -2235,12 +2275,15 @@ function wireEvents() {
     if (!btn) return;
     const id = Number(btn.dataset.markUpgraded);
     const newProt = btn.dataset.newProt;
-    await api(`/api/cards/${id}`, {
-      method: 'PATCH',
-      body: { protection: newProt, target_protection: '' }
-    });
+    // Preserve existing sleeve when upgrading to a Case/Holder (e.g. Outer Sleeve -> Outer Sleeve + Mag-Touch)!
+    const patch = HOLDER_TYPES.includes(newProt)
+      ? { holder: newProt, target_protection: '' }
+      : SLEEVE_TYPES.includes(newProt)
+        ? { sleeve: newProt, target_protection: '' }
+        : { protection: newProt, target_protection: '' };
+    await api(`/api/cards/${id}`, { method: 'PATCH', body: patch });
     await refreshAll();
-    showToast(`Upgraded card to ${newProt}!`);
+    showToast(`Upgraded card with ${newProt}!`);
   });
 
   $('#supplies-body').addEventListener('change', async (e) => {

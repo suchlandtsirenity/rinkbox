@@ -149,7 +149,7 @@
           </div>
         </div>
 
-        <!-- Physical stock, thickness pt, and auto-protection row -->
+        <!-- Physical stock, thickness pt, sleeve, and case/holder row -->
         <div class="intake-physical-row">
           <div class="field">
             <label for="in-material">Card Stock / Material</label>
@@ -163,11 +163,18 @@
             </div>
           </div>
           <div class="field">
-            <label for="in-protection">
-              Protection / Sleeve
-              <span id="in-auto-prot-hint" class="auto-rule-hint"></span>
+            <label for="in-sleeve">
+              Sleeve
+              <span id="in-auto-sleeve-hint" class="auto-rule-hint"></span>
             </label>
-            <select id="in-protection" name="protection"></select>
+            <select id="in-sleeve" name="sleeve"></select>
+          </div>
+          <div class="field">
+            <label for="in-holder">
+              Case / Holder
+              <span id="in-auto-holder-hint" class="auto-rule-hint"></span>
+            </label>
+            <select id="in-holder" name="holder"></select>
           </div>
           <div class="field">
             <label for="in-target-protection">Needs Upgrade To</label>
@@ -527,10 +534,14 @@
             <select id="cfg-def-pt"></select>
           </div>
           <div class="field">
-            <label for="cfg-def-protection">Fallback Protection</label>
-            <select id="cfg-def-protection"></select>
+            <label for="cfg-def-sleeve">Fallback Sleeve</label>
+            <select id="cfg-def-sleeve"></select>
           </div>
-          <div class="field field-span-2">
+          <div class="field">
+            <label for="cfg-def-holder">Fallback Case / Holder</label>
+            <select id="cfg-def-holder"></select>
+          </div>
+          <div class="field">
             <label for="cfg-def-location">Default Box / Binder</label>
             <input id="cfg-def-location" list="dl-locations" placeholder="e.g. Sorting Tray or Box A">
           </div>
@@ -568,10 +579,14 @@
               <input id="rl-min-pt" type="number" min="20" max="360" placeholder="e.g. 55">
             </div>
             <div class="field">
-              <label for="rl-protection">Assign Protection</label>
-              <select id="rl-protection"></select>
+              <label for="rl-sleeve">Assign Sleeve</label>
+              <select id="rl-sleeve"></select>
             </div>
             <div class="field">
+              <label for="rl-holder">Assign Case / Holder</label>
+              <select id="rl-holder"></select>
+            </div>
+            <div class="field field-span-2">
               <label for="rl-name">Rule Label (optional)</label>
               <input id="rl-name" placeholder="Auto-generated if blank">
             </div>
@@ -627,8 +642,12 @@
             </div>
           </div>
           <div class="field">
-            <label for="be-protection">Set Protection / Sleeve</label>
-            <select id="be-protection"></select>
+            <label for="be-sleeve">Set Sleeve</label>
+            <select id="be-sleeve"></select>
+          </div>
+          <div class="field">
+            <label for="be-holder">Set Case / Holder</label>
+            <select id="be-holder"></select>
           </div>
           <div class="field">
             <label for="be-target-protection">Set Needs Upgrade To</label>
@@ -699,7 +718,8 @@
                 <th>Variant</th>
                 <th>Stock</th>
                 <th>pt</th>
-                <th>Protection</th>
+                <th>Sleeve</th>
+                <th>Case / Holder</th>
                 <th>Needs Case</th>
                 <th>Box</th>
                 <th>Qty</th>
@@ -786,8 +806,12 @@
           </select>
         </div>
         <div class="field">
-          <label for="ed-protection">Current Protection</label>
-          <select id="ed-protection" name="protection"></select>
+          <label for="ed-sleeve">Sleeve</label>
+          <select id="ed-sleeve" name="sleeve"></select>
+        </div>
+        <div class="field">
+          <label for="ed-holder">Case / Holder</label>
+          <select id="ed-holder" name="holder"></select>
         </div>
         <div class="field">
           <label for="ed-target-protection">Needs Upgrade To</label>

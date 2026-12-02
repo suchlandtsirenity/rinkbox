@@ -436,8 +436,8 @@ code {
 
 .intake-physical-row {
   display: grid;
-  grid-template-columns: minmax(175px, 1.1fr) minmax(175px, 1fr) minmax(190px, 1.1fr) minmax(160px, 1fr);
-  gap: 0.6rem;
+  grid-template-columns: minmax(150px, 1.05fr) minmax(155px, 0.95fr) minmax(145px, 0.95fr) minmax(145px, 0.95fr) minmax(140px, 0.9fr);
+  gap: 0.55rem;
   margin-block-start: 0.6rem;
   padding: 0.55rem 0.6rem;
   border-radius: var(--radius-sm);

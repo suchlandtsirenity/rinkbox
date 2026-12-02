@@ -60,7 +60,9 @@ test('auto-merges identical cards as dupes and keeps variants & plates separate'
     });
     assert.equal(cyanPlate.card.serial_number, '1/1');
     assert.equal(cyanPlate.card.material, 'Printing Plate');
-    assert.equal(cyanPlate.card.protection, 'Mag-Touch');
+    assert.equal(cyanPlate.card.sleeve, 'Inner Sleeve');
+    assert.equal(cyanPlate.card.holder, 'Mag-Touch');
+    assert.equal(cyanPlate.card.protection, 'Inner Sleeve + Mag-Touch');
     assert.notEqual(cyanPlate.card.id, magentaPlate.card.id);
   } finally {
     store.close();
@@ -122,7 +124,8 @@ test('base defaults, set stock memory, and ordered auto-protection rules (Zary P
         condition: 'NM-MT',
         material: 'Standard',
         thickness_pt: 35,
-        protection: 'Inner Sleeve',
+        sleeve: 'Inner Sleeve',
+        holder: 'None',
         location: 'Sorting Tray'
       },
       protection_rules: [
@@ -131,26 +134,29 @@ test('base defaults, set stock memory, and ordered auto-protection rules (Zary P
           enabled: true,
           name: 'Zary PC -> Mag-Touch',
           match: { player: 'Connor Zary', is_pc: true },
-          protection: 'Mag-Touch'
+          sleeve: '',
+          holder: 'Mag-Touch'
         },
         {
           id: 'chrome-outer',
           enabled: true,
           name: 'Chrome -> Outer Sleeve',
           match: { material: 'Chrome' },
-          protection: 'Outer Sleeve'
+          sleeve: 'Outer Sleeve',
+          holder: ''
         },
         {
           id: 'chunky-outer',
           enabled: true,
           name: '>= 75pt -> Outer Sleeve',
           match: { min_pt: 75 },
-          protection: 'Outer Sleeve'
+          sleeve: 'Outer Sleeve',
+          holder: ''
         }
       ]
     });
 
-    // 1. Zary PC card with blank protection/location -> inherits Mag-Touch + Sorting Tray
+    // 1. 35pt Zary PC card -> composes Inner Sleeve (base) + Mag-Touch (Zary PC rule)!
     const zary = store.addOrIncrementCard({
       season: '2023-24',
       set_name: 'Upper Deck Series 2',
@@ -158,11 +164,25 @@ test('base defaults, set stock memory, and ordered auto-protection rules (Zary P
       player: 'Connor Zary',
       is_pc: 1
     });
-    assert.equal(zary.card.protection, 'Mag-Touch');
+    assert.equal(zary.card.sleeve, 'Inner Sleeve');
+    assert.equal(zary.card.holder, 'Mag-Touch');
+    assert.equal(zary.card.protection, 'Inner Sleeve + Mag-Touch');
     assert.equal(zary.card.location, 'Sorting Tray');
     assert.equal(zary.card.thickness_pt, 35);
 
-    // 2. Allure card with blank material/pt -> uses set_stock_memory (Chrome, 55pt) -> Outer Sleeve!
+    // 1b. 55pt Chrome Allure Zary PC -> composes Outer Sleeve (Chrome rule) + Mag-Touch (Zary PC rule)!
+    const zaryAllure = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Allure',
+      card_number: '119',
+      player: 'Connor Zary',
+      is_pc: 1
+    });
+    assert.equal(zaryAllure.card.sleeve, 'Outer Sleeve');
+    assert.equal(zaryAllure.card.holder, 'Mag-Touch');
+    assert.equal(zaryAllure.card.protection, 'Outer Sleeve + Mag-Touch');
+
+    // 2. Non-PC Allure card -> uses set_stock_memory (Chrome, 55pt) -> Outer Sleeve only
     const allure = store.addOrIncrementCard({
       season: '2023-24',
       set_name: 'Upper Deck Allure',
@@ -171,27 +191,32 @@ test('base defaults, set stock memory, and ordered auto-protection rules (Zary P
     });
     assert.equal(allure.card.material, 'Chrome');
     assert.equal(allure.card.thickness_pt, 55);
+    assert.equal(allure.card.sleeve, 'Outer Sleeve');
+    assert.equal(allure.card.holder, 'None');
     assert.equal(allure.card.protection, 'Outer Sleeve');
 
-    // 3. Normal 35pt card -> falls back to Base Default (Inner Sleeve)
+    // 3. Normal 35pt card -> falls back to Base Default (Inner Sleeve, no case)
     const normal = store.addOrIncrementCard({
       season: '2023-24',
       set_name: 'Upper Deck Series 1',
       card_number: '1',
       player: 'Connor McDavid'
     });
+    assert.equal(normal.card.sleeve, 'Inner Sleeve');
+    assert.equal(normal.card.holder, 'None');
     assert.equal(normal.card.protection, 'Inner Sleeve');
 
-    // 4. Out of Mag-Touches: put a Zary PC card in Outer Sleeve and flag rule mismatches!
+    // 4. Out of Mag-Touches: put a Zary PC Allure card in Outer Sleeve + Toploader, then flag rule mismatches!
     const zaryWaiting = store.addOrIncrementCard({
       season: '2023-24',
       set_name: 'Upper Deck Allure',
       card_number: '118',
       player: 'Connor Zary',
       is_pc: 1,
-      protection: 'Outer Sleeve'
+      sleeve: 'Outer Sleeve',
+      holder: 'Toploader'
     });
-    assert.equal(zaryWaiting.card.protection, 'Outer Sleeve');
+    assert.equal(zaryWaiting.card.protection, 'Outer Sleeve + Toploader');
 
     const flagged = store.reapplyProtectionRules({ setAsTargetOnly: true });
     assert.equal(flagged, 1);
@@ -200,6 +225,12 @@ test('base defaults, set stock memory, and ordered auto-protection rules (Zary P
     assert.equal(supplies.total_cards_needing_upgrade, 1);
     assert.equal(supplies.buckets[0].key, 'Mag-Touch · 55pt');
     assert.equal(supplies.buckets[0].cards_count, 1);
+
+    // 5. Upgrading holder to Mag-Touch preserves the card's Outer Sleeve!
+    const upgraded = store.updateCard(zaryWaiting.card.id, { holder: 'Mag-Touch', target_protection: '' });
+    assert.equal(upgraded.sleeve, 'Outer Sleeve');
+    assert.equal(upgraded.holder, 'Mag-Touch');
+    assert.equal(upgraded.protection, 'Outer Sleeve + Mag-Touch');
   } finally {
     store.close();
   }
@@ -219,13 +250,15 @@ test('split 1 copy, bulk update, and bulk edit by lines work atomically', () => 
     });
 
     const splitRes = store.splitCardCopy(base.card.id, {
-      protection: 'Mag-Touch',
+      holder: 'Mag-Touch',
       location: 'Zary PC',
       is_pc: 1
     });
     assert.equal(splitRes.original.qty, 2);
     assert.equal(splitRes.split.qty, 1);
-    assert.equal(splitRes.split.protection, 'Mag-Touch');
+    assert.equal(splitRes.split.sleeve, 'Inner Sleeve');
+    assert.equal(splitRes.split.holder, 'Mag-Touch');
+    assert.equal(splitRes.split.protection, 'Inner Sleeve + Mag-Touch');
     assert.equal(splitRes.split.location, 'Zary PC');
 
     // Bulk update thickness & material across both rows

@@ -4,9 +4,11 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_SETTINGS,
   evaluateProtectionRules,
+  formatProtection,
   getMemberStockDefault,
   inferCardFormat,
   inferSetFamily,
+  parseLegacyProtection,
   parsePlayersList,
   parseTeamsList
 } from '../public/shared-data.js';
@@ -73,7 +75,12 @@ export function hydrateCardRow(row) {
     ...row,
     players,
     teams,
-    needs_upgrade: Boolean(row.target_protection && row.target_protection !== row.protection)
+    needs_upgrade: Boolean(
+      row.target_protection &&
+      row.target_protection !== row.holder &&
+      row.target_protection !== row.sleeve &&
+      row.target_protection !== row.protection
+    )
   };
 }
 
@@ -174,6 +181,8 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
     location,
     est_value,
     notes,
+    sleeve: '',
+    holder: '',
     protection: '',
     target_protection: normalizeText(raw.target_protection),
     photo_front,
@@ -181,20 +190,36 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
     split_group
   };
 
-  // Resolve protection via Auto rules when blank or explicitly "Auto"
+  // Resolve two-layer protection (Sleeve + Case/Holder) via composable Auto rules
+  const evaluated = evaluateProtectionRules({ ...card, players }, settings);
+  const rawSleeve = normalizeText(raw.sleeve);
+  const rawHolder = normalizeText(raw.holder);
   const rawProt = normalizeText(raw.protection);
-  if (!rawProt || rawProt.toLowerCase() === 'auto') {
-    const evaluated = evaluateProtectionRules({ ...card, players }, settings);
-    card.protection = graded ? 'Graded Slab' : evaluated.protection;
+
+  if (rawSleeve || rawHolder) {
+    card.sleeve = !rawSleeve || rawSleeve.toLowerCase() === 'auto' ? evaluated.sleeve : rawSleeve;
+    card.holder = !rawHolder || rawHolder.toLowerCase() === 'auto' ? evaluated.holder : rawHolder;
+  } else if (rawProt && rawProt.toLowerCase() !== 'auto') {
+    const parsed = parseLegacyProtection(rawProt, evaluated.sleeve);
+    card.sleeve = parsed.sleeve || evaluated.sleeve;
+    card.holder = parsed.holder || 'None';
   } else {
-    card.protection = rawProt;
+    card.sleeve = evaluated.sleeve;
+    card.holder = evaluated.holder;
   }
 
-  // If user checked "needs_case" without specifying a target, use the rule-recommended protection!
+  if (graded && !rawHolder && (!rawProt || rawProt.toLowerCase() === 'auto')) {
+    card.sleeve = 'None';
+    card.holder = 'Graded Slab';
+  }
+
+  card.protection = formatProtection(card.sleeve, card.holder);
+
   if (raw.needs_upgrade && !card.target_protection) {
-    const evaluated = evaluateProtectionRules({ ...card, players }, settings);
-    if (evaluated.protection && evaluated.protection !== card.protection) {
-      card.target_protection = evaluated.protection;
+    if (evaluated.holder && evaluated.holder !== 'None' && evaluated.holder !== card.holder) {
+      card.target_protection = evaluated.holder;
+    } else if (evaluated.sleeve && evaluated.sleeve !== card.sleeve) {
+      card.target_protection = evaluated.sleeve;
     }
   }
 
@@ -244,6 +269,8 @@ export function createCardStore(dbPath) {
       location TEXT NOT NULL DEFAULT '',
       est_value REAL,
       notes TEXT NOT NULL DEFAULT '',
+      sleeve TEXT NOT NULL DEFAULT 'Inner Sleeve',
+      holder TEXT NOT NULL DEFAULT 'None',
       protection TEXT NOT NULL DEFAULT 'Inner Sleeve',
       target_protection TEXT NOT NULL DEFAULT '',
       photo_front TEXT NOT NULL DEFAULT '',
@@ -271,6 +298,8 @@ export function createCardStore(dbPath) {
     ['plate_color', "TEXT NOT NULL DEFAULT ''"],
     ['material', "TEXT NOT NULL DEFAULT 'Standard'"],
     ['thickness_pt', 'INTEGER NOT NULL DEFAULT 35'],
+    ['sleeve', "TEXT NOT NULL DEFAULT ''"],
+    ['holder', "TEXT NOT NULL DEFAULT ''"],
     ['protection', "TEXT NOT NULL DEFAULT 'Inner Sleeve'"],
     ['target_protection', "TEXT NOT NULL DEFAULT ''"],
     ['photo_front', "TEXT NOT NULL DEFAULT ''"],
@@ -306,6 +335,28 @@ export function createCardStore(dbPath) {
     try {
       for (const r of missingFam) {
         backfillStmt.run(inferSetFamily(r.set_name), r.id);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  // Backfill sleeve & holder for any pre-existing rows
+  const missingProt = db
+    .prepare("SELECT id, protection, material, thickness_pt FROM cards WHERE sleeve = '' AND holder = ''")
+    .all();
+  if (missingProt.length) {
+    const backfillProtStmt = db.prepare('UPDATE cards SET sleeve = ?, holder = ?, protection = ? WHERE id = ?');
+    db.exec('BEGIN');
+    try {
+      for (const r of missingProt) {
+        const defaultSleeve = r.material === 'Chrome' || (r.thickness_pt || 35) >= 55 ? 'Outer Sleeve' : 'Inner Sleeve';
+        const parsed = parseLegacyProtection(r.protection, defaultSleeve);
+        const s = parsed.sleeve || defaultSleeve;
+        const h = parsed.holder || 'None';
+        backfillProtStmt.run(s, h, formatProtection(s, h), r.id);
       }
       db.exec('COMMIT');
     } catch (err) {
@@ -388,7 +439,7 @@ export function createCardStore(dbPath) {
         is_rookie, is_auto, is_mem, is_insert, is_pc, for_trade,
         is_plate, plate_color, material, thickness_pt,
         condition, graded, location, est_value, notes,
-        protection, target_protection, photo_front, photo_back, split_group,
+        sleeve, holder, protection, target_protection, photo_front, photo_back, split_group,
         created_at, updated_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?,
@@ -397,7 +448,7 @@ export function createCardStore(dbPath) {
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?,
         ?, ?
       )
     `),
@@ -412,7 +463,7 @@ export function createCardStore(dbPath) {
         is_rookie = ?, is_auto = ?, is_mem = ?, is_insert = ?, is_pc = ?, for_trade = ?,
         is_plate = ?, plate_color = ?, material = ?, thickness_pt = ?,
         condition = ?, graded = ?, location = ?, est_value = ?, notes = ?,
-        protection = ?, target_protection = ?, photo_front = ?, photo_back = ?, split_group = ?,
+        sleeve = ?, holder = ?, protection = ?, target_protection = ?, photo_front = ?, photo_back = ?, split_group = ?,
         updated_at = ?
       WHERE id = ?
     `)
@@ -472,6 +523,8 @@ export function createCardStore(dbPath) {
       clean.location,
       clean.est_value,
       clean.notes,
+      clean.sleeve,
+      clean.holder,
       clean.protection,
       clean.target_protection,
       clean.photo_front,
@@ -500,6 +553,10 @@ export function createCardStore(dbPath) {
     const merged = { ...existing, ...raw };
     if (raw.set_name !== undefined && raw.set_family === undefined && raw.set_name !== existing.set_name) {
       merged.set_family = '';
+    }
+    if (raw.protection !== undefined && raw.sleeve === undefined && raw.holder === undefined) {
+      merged.sleeve = '';
+      merged.holder = '';
     }
     const clean = sanitizeCardInput(merged, settings, { isUpdate: true });
     const now = new Date().toISOString();
@@ -534,6 +591,8 @@ export function createCardStore(dbPath) {
       clean.location,
       clean.est_value,
       clean.notes,
+      clean.sleeve,
+      clean.holder,
       clean.protection,
       clean.target_protection,
       clean.photo_front,
@@ -645,6 +704,8 @@ export function createCardStore(dbPath) {
       clean.location,
       clean.est_value,
       clean.notes,
+      clean.sleeve,
+      clean.holder,
       clean.protection,
       clean.target_protection,
       clean.photo_front,
@@ -752,7 +813,7 @@ export function createCardStore(dbPath) {
     } else if (view === 'multi') {
       where.push("card_format != 'Single'");
     } else if (view === 'needs_case') {
-      where.push("(target_protection != '' AND target_protection != protection)");
+      where.push("(target_protection != '' AND target_protection != holder AND target_protection != sleeve AND target_protection != protection)");
     } else if (view === 'pc') {
       where.push('is_pc = 1');
     }
@@ -878,7 +939,7 @@ export function createCardStore(dbPath) {
           SUM(CASE WHEN is_auto = 1 OR is_mem = 1 OR is_plate = 1 OR serial_number != '' THEN 1 ELSE 0 END) AS hits,
           SUM(CASE WHEN is_plate = 1 OR lower(material) = 'printing plate' THEN 1 ELSE 0 END) AS plates,
           SUM(CASE WHEN card_format != 'Single' THEN 1 ELSE 0 END) AS multi_player,
-          SUM(CASE WHEN target_protection != '' AND target_protection != protection THEN 1 ELSE 0 END) AS needs_upgrade,
+          SUM(CASE WHEN target_protection != '' AND target_protection != holder AND target_protection != sleeve AND target_protection != protection THEN 1 ELSE 0 END) AS needs_upgrade,
           SUM(CASE WHEN is_pc = 1 THEN 1 ELSE 0 END) AS pc_cards,
           SUM(CASE WHEN for_trade = 1 OR qty > 1 THEN 1 ELSE 0 END) AS trade_eligible,
           COALESCE(SUM(COALESCE(est_value, 0) * qty), 0) AS total_value,
@@ -1124,7 +1185,10 @@ export function createCardStore(dbPath) {
     const rows = db
       .prepare(`
         SELECT * FROM cards
-        WHERE target_protection != '' AND target_protection != protection
+        WHERE target_protection != ''
+          AND target_protection != holder
+          AND target_protection != sleeve
+          AND target_protection != protection
         ORDER BY target_protection ASC, thickness_pt ASC, player ASC
       `)
       .all()
@@ -1209,9 +1273,17 @@ export function createCardStore(dbPath) {
             { ...next, players: parsePlayersList(next.player) },
             settings
           );
-          next.protection = next.graded ? 'Graded Slab' : evaluated.protection;
-        } else if (patch.protection !== undefined && patch.protection !== '') {
-          next.protection = patch.protection;
+          next.sleeve = evaluated.sleeve;
+          next.holder = evaluated.holder;
+          next.protection = evaluated.protection;
+        } else {
+          if (patch.sleeve !== undefined && patch.sleeve !== '') next.sleeve = patch.sleeve;
+          if (patch.holder !== undefined && patch.holder !== '') next.holder = patch.holder;
+          if (patch.protection !== undefined && patch.protection !== '' && !patch.sleeve && !patch.holder) {
+            next.protection = patch.protection;
+            next.sleeve = '';
+            next.holder = '';
+          }
         }
 
         updateCard(id, next);
@@ -1255,7 +1327,7 @@ export function createCardStore(dbPath) {
 
     let updated = 0;
     const now = new Date().toISOString();
-    const stmtActual = db.prepare('UPDATE cards SET protection = ?, updated_at = ? WHERE id = ?');
+    const stmtActual = db.prepare('UPDATE cards SET sleeve = ?, holder = ?, protection = ?, updated_at = ? WHERE id = ?');
     const stmtTarget = db.prepare('UPDATE cards SET target_protection = ?, updated_at = ? WHERE id = ?');
 
     db.exec('BEGIN');
@@ -1263,15 +1335,23 @@ export function createCardStore(dbPath) {
       for (const row of targetRows) {
         const hydrated = hydrateCardRow(row);
         const evaluated = evaluateProtectionRules(hydrated, settings);
-        const rec = hydrated.graded ? 'Graded Slab' : evaluated.protection;
         if (setAsTargetOnly) {
-          const targetVal = rec === hydrated.protection ? '' : rec;
+          let targetVal = '';
+          if (evaluated.holder && evaluated.holder !== 'None' && evaluated.holder !== hydrated.holder) {
+            targetVal = evaluated.holder;
+          } else if (evaluated.sleeve && evaluated.sleeve !== hydrated.sleeve) {
+            targetVal = evaluated.sleeve;
+          }
           if (targetVal !== hydrated.target_protection) {
             stmtTarget.run(targetVal, now, hydrated.id);
             updated++;
           }
-        } else if (rec !== hydrated.protection) {
-          stmtActual.run(rec, now, hydrated.id);
+        } else if (
+          evaluated.sleeve !== hydrated.sleeve ||
+          evaluated.holder !== hydrated.holder ||
+          evaluated.protection !== hydrated.protection
+        ) {
+          stmtActual.run(evaluated.sleeve, evaluated.holder, evaluated.protection, now, hydrated.id);
           updated++;
         }
       }

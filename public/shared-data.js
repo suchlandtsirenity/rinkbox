@@ -318,18 +318,80 @@ export const PT_SIZES = [
   { pt: 360, mm: 9.14, label: '360pt', examples: 'Ultra-thick encased relics / massive multi-layer hits', sleeveTip: '360pt Mag-Touch / hinged snap case' }
 ];
 
-export const PROTECTION_TYPES = [
+export const SLEEVE_TYPES = [
   'Inner Sleeve',
   'Outer Sleeve',
-  'Inner + Outer Sleeve',
-  'Penny Sleeve + Toploader',
-  'Thick Toploader',
+  'Inner + Outer',
+  'None'
+];
+
+export const HOLDER_TYPES = [
+  'None',
+  'Toploader',
   'Mag-Touch',
   'Semi-Rigid',
   'Binder Page',
-  'Graded Slab',
-  'Raw / Unsleeved'
+  'Graded Slab'
 ];
+
+export const PROTECTION_TYPES = [
+  'Mag-Touch',
+  'Toploader',
+  'Semi-Rigid',
+  'Binder Page',
+  'Outer Sleeve',
+  'Inner Sleeve',
+  'Inner + Outer',
+  'Graded Slab'
+];
+
+export function formatProtection(sleeve, holder) {
+  const s = String(sleeve || '').trim();
+  const h = String(holder || '').trim();
+  const hasSleeve = s && s !== 'None' && s !== 'Raw / Unsleeved';
+  const hasHolder = h && h !== 'None';
+  if (h === 'Graded Slab') return 'Graded Slab';
+  if (hasSleeve && hasHolder) return `${s} + ${h}`;
+  if (hasHolder) return h;
+  if (hasSleeve) return s;
+  return 'Raw / Unsleeved';
+}
+
+export function parseLegacyProtection(prot, fallbackSleeve = 'Inner Sleeve') {
+  const raw = String(prot || '').trim();
+  if (!raw || raw.toLowerCase() === 'auto') return { sleeve: '', holder: '' };
+  if (raw === 'Raw / Unsleeved' || raw === 'Raw' || raw === 'None') {
+    return { sleeve: 'None', holder: 'None' };
+  }
+  if (raw === 'Graded Slab') return { sleeve: 'None', holder: 'Graded Slab' };
+
+  // Handle combined forms like "Inner Sleeve + Mag-Touch" or "Outer Sleeve + Toploader"
+  if (raw.includes(' + ')) {
+    const parts = raw.split(' + ').map((p) => p.trim());
+    const last = parts[parts.length - 1];
+    if (HOLDER_TYPES.includes(last)) {
+      const first = parts.slice(0, -1).join(' + ');
+      return {
+        sleeve: first === 'Penny Sleeve' ? 'Outer Sleeve' : first || fallbackSleeve,
+        holder: last
+      };
+    }
+  }
+
+  if (raw === 'Thick Toploader' || raw === 'Toploader') {
+    return { sleeve: fallbackSleeve, holder: 'Toploader' };
+  }
+  if (raw === 'Mag-Touch' || raw === 'Semi-Rigid' || raw === 'Binder Page') {
+    return { sleeve: fallbackSleeve, holder: raw };
+  }
+  if (raw === 'Inner + Outer Sleeve') {
+    return { sleeve: 'Inner + Outer', holder: 'None' };
+  }
+  if (SLEEVE_TYPES.includes(raw)) {
+    return { sleeve: raw, holder: 'None' };
+  }
+  return { sleeve: raw, holder: 'None' };
+}
 
 export const PLATE_COLORS = ['Cyan', 'Magenta', 'Yellow', 'Black'];
 
@@ -340,6 +402,8 @@ export const DEFAULT_SETTINGS = {
     condition: 'NM-MT',
     material: 'Standard',
     thickness_pt: 35,
+    sleeve: 'Inner Sleeve',
+    holder: 'None',
     protection: 'Inner Sleeve',
     location: ''
   },
@@ -349,21 +413,24 @@ export const DEFAULT_SETTINGS = {
       enabled: true,
       name: 'Printing Plates → Mag-Touch',
       match: { is_plate: true },
-      protection: 'Mag-Touch'
+      sleeve: '',
+      holder: 'Mag-Touch'
     },
     {
       id: 'rule-chrome',
       enabled: true,
       name: 'Chrome / Allure stock → Outer Sleeve',
       match: { material: 'Chrome' },
-      protection: 'Outer Sleeve'
+      sleeve: 'Outer Sleeve',
+      holder: ''
     },
     {
       id: 'rule-chunky',
       enabled: true,
       name: 'Chunky cards (≥ 55pt) → Outer Sleeve',
       match: { min_pt: 55 },
-      protection: 'Outer Sleeve'
+      sleeve: 'Outer Sleeve',
+      holder: ''
     }
   ],
   pinned_pcs: [],
@@ -430,15 +497,33 @@ export function inferCardFormat(players, explicitFormat = '') {
 
 export function evaluateProtectionRules(card, settings = DEFAULT_SETTINGS) {
   const rules = Array.isArray(settings?.protection_rules) ? settings.protection_rules : [];
-  const baseProt = settings?.base_defaults?.protection || 'Inner Sleeve';
+  const baseDefaults = settings?.base_defaults || DEFAULT_SETTINGS.base_defaults;
+  const baseSleeve = baseDefaults.sleeve || 'Inner Sleeve';
+  const baseHolder = baseDefaults.holder || 'None';
+
   const playersLower = parsePlayersList(card.players || card.player).map((p) => p.toLowerCase());
   const fullPlayerStr = String(card.player || '').toLowerCase();
   const setLower = [card.set_name, card.set_family, card.subset].filter(Boolean).join(' ').toLowerCase();
   const materialLower = String(card.material || '').toLowerCase();
-  const pt = Number(card.thickness_pt) || Number(settings?.base_defaults?.thickness_pt) || 35;
+  const pt = Number(card.thickness_pt) || Number(baseDefaults.thickness_pt) || 35;
+
+  let resolvedSleeve = '';
+  let resolvedHolder = '';
+  const matchedRules = [];
 
   for (const rule of rules) {
-    if (!rule || rule.enabled === false || !rule.protection) continue;
+    if (!rule || rule.enabled === false) continue;
+
+    // Support both new two-layer (sleeve / holder) and legacy single `protection` rule formats
+    let ruleSleeve = String(rule.sleeve || '').trim();
+    let ruleHolder = String(rule.holder || '').trim();
+    if (!ruleSleeve && !ruleHolder && rule.protection) {
+      const legacy = parseLegacyProtection(rule.protection, '');
+      ruleSleeve = legacy.sleeve;
+      ruleHolder = legacy.holder === 'None' ? '' : legacy.holder;
+    }
+    if (!ruleSleeve && !ruleHolder) continue;
+
     const m = rule.match || {};
     let matches = true;
 
@@ -461,28 +546,35 @@ export function evaluateProtectionRules(card, settings = DEFAULT_SETTINGS) {
     if (matches && m.max_pt !== undefined && m.max_pt !== '' && m.max_pt !== null) {
       if (pt > Number(m.max_pt)) matches = false;
     }
-    if (matches && m.is_pc) {
-      if (!card.is_pc) matches = false;
-    }
-    if (matches && m.is_plate) {
-      if (!card.is_plate && materialLower !== 'printing plate') matches = false;
-    }
-    if (matches && m.is_auto) {
-      if (!card.is_auto) matches = false;
-    }
-    if (matches && m.is_mem) {
-      if (!card.is_mem) matches = false;
-    }
-    if (matches && m.is_rookie) {
-      if (!card.is_rookie) matches = false;
-    }
+    if (matches && m.is_pc && !card.is_pc) matches = false;
+    if (matches && m.is_plate && !card.is_plate && materialLower !== 'printing plate') matches = false;
+    if (matches && m.is_auto && !card.is_auto) matches = false;
+    if (matches && m.is_mem && !card.is_mem) matches = false;
+    if (matches && m.is_rookie && !card.is_rookie) matches = false;
 
     if (matches) {
-      return { protection: rule.protection, matchedRule: rule.name || rule.id };
+      let used = false;
+      if (ruleSleeve && !resolvedSleeve) {
+        resolvedSleeve = ruleSleeve;
+        used = true;
+      }
+      if (ruleHolder && !resolvedHolder) {
+        resolvedHolder = ruleHolder;
+        used = true;
+      }
+      if (used) matchedRules.push(rule.name || rule.id);
+      if (resolvedSleeve && resolvedHolder) break;
     }
   }
 
-  return { protection: baseProt, matchedRule: 'Base default' };
+  const finalSleeve = card.graded ? 'None' : resolvedSleeve || baseSleeve;
+  const finalHolder = card.graded ? 'Graded Slab' : resolvedHolder || baseHolder;
+  return {
+    sleeve: finalSleeve,
+    holder: finalHolder,
+    protection: formatProtection(finalSleeve, finalHolder),
+    matchedRule: matchedRules.join(' + ') || 'Base default'
+  };
 }
 
 export function generateSeasons(startYear = 1951, endYear = 2026) {
