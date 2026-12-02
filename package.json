@@ -1,7 +1,7 @@
 {
   "name": "rinkbox",
-  "version": "1.0.0",
-  "description": "Fast, local-first hockey card inventory manager built for large collections and duplicates.",
+  "version": "2.0.0",
+  "description": "Fast, local-first hockey card inventory manager built for large collections, duplicates, multi-player hits, printing plates, pt gauges, and auto-sleeving rules.",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node --experimental-sqlite src/server.js",
+    "start:lan": "HOST=0.0.0.0 node --experimental-sqlite src/server.js",
     "test": "node --experimental-sqlite --test test/*.test.js"
   }
 }

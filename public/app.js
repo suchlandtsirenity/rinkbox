@@ -1,26 +1,45 @@
-import { NHL_TEAMS, POPULAR_SETS, COMMON_VARIANTS, generateSeasons } from './shared-data.js';
+import {
+  NHL_TEAMS,
+  POPULAR_SETS,
+  COMMON_VARIANTS,
+  CARD_MATERIALS,
+  PT_SIZES,
+  PROTECTION_TYPES,
+  DEFAULT_SETTINGS,
+  evaluateProtectionRules,
+  inferCardFormat,
+  parsePlayersList,
+  generateSeasons
+} from './shared-data.js';
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 const state = {
-  activeTab: 'inventory', // 'inventory' | 'dupes' | 'sets'
-  viewFilter: 'all',      // 'all' | 'dupes' | 'rookies' | 'hits' | 'pc' | 'trade'
+  activeTab: 'inventory', // 'inventory' | 'dupes' | 'sets' | 'pc'
+  viewFilter: 'all',
   q: '',
   season: '',
   set_name: '',
   team: '',
+  material: '',
+  protection: '',
   location: '',
   cards: [],
   cardsById: new Map(),
   selectedIds: new Set(),
   summary: null,
+  settings: structuredClone(DEFAULT_SETTINGS),
+  draftRules: [],
   playerTeamMap: new Map(),
   matches: [],
   exactMatch: null,
-  showSetGaps: true
+  showSetGaps: true,
+  activePcPlayer: '',
+  bulkEditCards: [],
+  ptTargetSelectId: 'in-pt',
+  pxPerMm: null
 };
 
-// --- Helpers ---
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -96,10 +115,10 @@ function showToast(message, { undo } = {}) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     region.innerHTML = '';
-  }, undo ? 6500 : 3200);
+  }, undo ? 6500 : 3400);
 }
 
-// --- Dialog light-dismiss fallback (Safari) per light-dismiss-a-dialog guidance ---
+// --- Dialog light-dismiss fallback (Safari) ---
 function setupDialogs() {
   for (const dialog of $$('dialog.app-dialog')) {
     if (!('closedBy' in HTMLDialogElement.prototype)) {
@@ -126,7 +145,7 @@ function setupDialogs() {
   });
 }
 
-// --- Color scheme 3-state control per dark-mode-toggle guidance ---
+// --- Color scheme 3-state control ---
 function setupThemeControl() {
   const meta = $('meta[name="color-scheme"]');
   const radios = $$('input[name="theme-mode"]');
@@ -138,9 +157,7 @@ function setupThemeControl() {
     } catch {}
     const mode = stored === 'light' || stored === 'dark' ? stored : 'system';
     meta.content = mode === 'system' ? 'light dark' : mode;
-    for (const r of radios) {
-      r.checked = r.value === mode;
-    }
+    for (const r of radios) r.checked = r.value === mode;
   }
 
   for (const r of radios) {
@@ -162,23 +179,65 @@ function setupThemeControl() {
   syncThemeUI();
 }
 
-// --- Populate static datalists ---
-function initStaticDatalists() {
+// --- Static Datalists & Selects ---
+function materialOptionsHtml(firstOpt) {
+  const opts = firstOpt ? [`<option value="${firstOpt.value}">${escapeHtml(firstOpt.label)}</option>`] : [];
+  for (const m of CARD_MATERIALS) {
+    opts.push(`<option value="${escapeHtml(m.value)}">${escapeHtml(m.label)}</option>`);
+  }
+  return opts.join('');
+}
+
+function ptOptionsHtml(firstOpt) {
+  const opts = firstOpt ? [`<option value="${firstOpt.value}">${escapeHtml(firstOpt.label)}</option>`] : [];
+  for (const p of PT_SIZES) {
+    opts.push(`<option value="${p.pt}">${p.label} (${p.mm.toFixed(2)} mm)</option>`);
+  }
+  return opts.join('');
+}
+
+function protectionOptionsHtml(firstOpt) {
+  const opts = firstOpt ? [`<option value="${firstOpt.value}">${escapeHtml(firstOpt.label)}</option>`] : [];
+  for (const p of PROTECTION_TYPES) {
+    opts.push(`<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`);
+  }
+  return opts.join('');
+}
+
+function initStaticInputs() {
   const seasons = generateSeasons(1951, 2026);
   $('#dl-seasons').innerHTML = seasons.map((s) => `<option value="${s}"></option>`).join('');
   $('#dl-teams').innerHTML = NHL_TEAMS.map(
     (t) => `<option value="${t.code}">${escapeHtml(t.name)}</option>`
   ).join('');
-  $('#dl-variants').innerHTML = COMMON_VARIANTS.map(
-    (v) => `<option value="${escapeHtml(v)}"></option>`
-  ).join('');
-  $('#dl-sets').innerHTML = POPULAR_SETS.map(
-    (s) => `<option value="${escapeHtml(s)}"></option>`
-  ).join('');
+  $('#dl-variants').innerHTML = COMMON_VARIANTS.map((v) => `<option value="${escapeHtml(v)}"></option>`).join('');
+  $('#dl-sets').innerHTML = POPULAR_SETS.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
+
+  $('#in-material').innerHTML = materialOptionsHtml({ value: '', label: 'Auto (Set / Base default)' });
+  $('#ed-material').innerHTML = materialOptionsHtml(null);
+  $('#cfg-def-material').innerHTML = materialOptionsHtml(null);
+  $('#rl-material').innerHTML = materialOptionsHtml({ value: '', label: 'Any stock' });
+  $('#be-material').innerHTML = materialOptionsHtml({ value: '', label: '(no change)' });
+
+  $('#in-pt').innerHTML = ptOptionsHtml({ value: '', label: 'Auto (Set / Base default)' });
+  $('#ed-pt').innerHTML = ptOptionsHtml(null);
+  $('#cfg-def-pt').innerHTML = ptOptionsHtml(null);
+  $('#be-pt').innerHTML = ptOptionsHtml({ value: '', label: '(no change)' });
+
+  $('#in-protection').innerHTML = protectionOptionsHtml({ value: 'Auto', label: 'Auto (By my rules)' });
+  $('#in-target-protection').innerHTML = protectionOptionsHtml({ value: '', label: 'None (Already good)' });
+  $('#ed-protection').innerHTML = protectionOptionsHtml(null);
+  $('#ed-target-protection').innerHTML = protectionOptionsHtml({ value: '', label: 'None (Already good)' });
+  $('#cfg-def-protection').innerHTML = protectionOptionsHtml(null);
+  $('#rl-protection').innerHTML = protectionOptionsHtml(null);
+  $('#be-protection').innerHTML = protectionOptionsHtml({ value: '', label: '(no change)' });
+  $('#be-target-protection').innerHTML =
+    '<option value="__unchanged__">(no change)</option>' +
+    '<option value="">Clear upgrade flag</option>' +
+    PROTECTION_TYPES.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
 }
 
 function updateDynamicFacets(facets) {
-  // Merge user sets with popular sets
   const allSets = [...new Set([...facets.sets, ...POPULAR_SETS])];
   $('#dl-sets').innerHTML = allSets.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
 
@@ -200,27 +259,29 @@ function updateDynamicFacets(facets) {
   populateSelect('#filter-season', 'All seasons', facets.seasons, state.season);
   populateSelect('#filter-set', 'All sets', facets.sets, state.set_name);
   populateSelect('#filter-team', 'All teams', facets.teams, state.team);
+  populateSelect('#filter-material', 'All stocks', facets.materials || [], state.material);
+  populateSelect('#filter-protection', 'All sleeves/cases', facets.protections || [], state.protection);
   populateSelect('#filter-location', 'All boxes', facets.locations, state.location);
 }
 
 function populateSelect(sel, defaultLabel, values, currentValue) {
   const el = $(sel);
   const opts = [`<option value="">${defaultLabel}</option>`];
-  for (const v of values) {
-    opts.push(`<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`);
-  }
+  for (const v of values) opts.push(`<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`);
   el.innerHTML = opts.join('');
   el.value = values.includes(currentValue) ? currentValue : '';
 }
 
-// --- Sticky Intake Context Persistence ---
+// --- Sticky Intake Context ---
 function loadStickyIntake() {
   try {
     const saved = JSON.parse(localStorage.getItem('rinkbox-intake-context') || '{}');
     if (saved.season) $('#in-season').value = saved.season;
     if (saved.set_name) $('#in-set').value = saved.set_name;
     if (saved.location) $('#in-location').value = saved.location;
-    if (saved.condition) $('#in-condition').value = saved.condition;
+    if (saved.condition !== undefined) $('#in-condition').value = saved.condition;
+    if (saved.material !== undefined) $('#in-material').value = saved.material;
+    if (saved.thickness_pt !== undefined) $('#in-pt').value = saved.thickness_pt;
   } catch {}
 }
 
@@ -232,10 +293,63 @@ function saveStickyIntake() {
         season: $('#in-season').value.trim(),
         set_name: $('#in-set').value.trim(),
         location: $('#in-location').value.trim(),
-        condition: $('#in-condition').value
+        condition: $('#in-condition').value,
+        material: $('#in-material').value,
+        thickness_pt: $('#in-pt').value
       })
     );
   } catch {}
+}
+
+// --- Live Quick Entry Auto-Rule & Format Preview ---
+function updateIntakeLiveHints() {
+  const playerVal = $('#in-player').value.trim();
+  const players = parsePlayersList(playerVal);
+  const fmtPill = $('#in-format-pill');
+  if (players.length > 1) {
+    fmtPill.textContent = `${inferCardFormat(players)} (${players.length} players)`;
+    fmtPill.hidden = false;
+  } else {
+    fmtPill.hidden = true;
+  }
+
+  const setKey = $('#in-set').value.trim().toLowerCase();
+  const mem = state.settings?.set_stock_memory?.[setKey];
+  const base = state.settings?.base_defaults || DEFAULT_SETTINGS.base_defaults;
+  const isPlate = $('#in-plate').checked;
+
+  const effectiveMaterial = $('#in-material').value || (isPlate ? 'Printing Plate' : mem?.material || base.material);
+  const effectivePt = Number($('#in-pt').value) || mem?.thickness_pt || Number(base.thickness_pt) || 35;
+
+  const previewCard = {
+    player: playerVal,
+    players,
+    set_name: $('#in-set').value.trim(),
+    material: effectiveMaterial,
+    thickness_pt: effectivePt,
+    is_pc: $('#in-pc').checked ? 1 : 0,
+    is_plate: isPlate ? 1 : 0,
+    is_auto: $('#in-auto').checked ? 1 : 0,
+    is_mem: $('#in-mem').checked ? 1 : 0,
+    is_rookie: $('#in-rookie').checked ? 1 : 0,
+    graded: $('#in-graded').value.trim()
+  };
+
+  const hint = $('#in-auto-prot-hint');
+  if ($('#in-protection').value === 'Auto') {
+    const rec = previewCard.graded
+      ? { protection: 'Graded Slab' }
+      : evaluateProtectionRules(previewCard, state.settings);
+    hint.textContent = `→ ${rec.protection} (${effectivePt}pt)`;
+  } else {
+    hint.textContent = '';
+  }
+
+  // Update placeholder on material/pt first option to show what Auto resolves to
+  const matAutoOpt = $('#in-material').options[0];
+  if (matAutoOpt) matAutoOpt.textContent = `Auto (${effectiveMaterial})`;
+  const ptAutoOpt = $('#in-pt').options[0];
+  if (ptAutoOpt) ptAutoOpt.textContent = `Auto (${effectivePt}pt)`;
 }
 
 // --- Live Duplicate Radar ---
@@ -263,9 +377,7 @@ async function checkDupeRadar() {
         ? state.matches[0]
         : null);
     renderDupeRadar();
-  } catch {
-    // Non-fatal radar lookup error
-  }
+  } catch {}
 }
 
 const debouncedDupeRadar = debounce(checkDupeRadar, 90);
@@ -303,32 +415,26 @@ function renderDupeRadar() {
       ]
         .filter(Boolean)
         .join(' ');
-      const setInfo = [m.season, m.set_name].filter(Boolean).join(' ');
-      const locInfo = m.location ? ` · ${m.location}` : '';
+      const meta = [m.season, m.set_name, `${m.thickness_pt}pt`, m.protection, m.location].filter(Boolean).join(' · ');
       return `
         <div class="dupe-match-row">
           <div class="dupe-match-info">
             <span class="badge badge-dupe">Owned ×${m.qty}</span>
             <strong>${escapeHtml(label)}</strong>
-            <span class="muted">${escapeHtml(setInfo)}${escapeHtml(locInfo)}</span>
+            <span class="muted">${escapeHtml(meta)}</span>
           </div>
           <div class="dupe-match-actions">
             <button type="button" class="btn btn-sm btn-dupe" data-radar-inc="${m.id}">
               +${qtyToAdd} Dupe (→ ${m.qty + qtyToAdd})
             </button>
-            <button type="button" class="btn btn-sm btn-secondary" data-radar-edit="${m.id}">
-              Edit
-            </button>
+            <button type="button" class="btn btn-sm btn-secondary" data-radar-edit="${m.id}">Edit</button>
           </div>
         </div>
       `;
     })
     .join('');
 
-  radar.innerHTML = `
-    <div class="dupe-radar-header">Duplicate Radar — Already in your collection</div>
-    ${rows}
-  `;
+  radar.innerHTML = `<div class="dupe-radar-header">Duplicate Radar — Already in your collection</div>${rows}`;
 }
 
 // --- Recent Session Tape ---
@@ -345,7 +451,7 @@ function renderRecentTape(recent) {
     recent
       .map(
         (c) => `
-      <span class="recent-chip" title="${escapeHtml([c.season, c.set_name, c.variant].filter(Boolean).join(' · '))}">
+      <span class="recent-chip" title="${escapeHtml([c.season, c.set_name, c.variant, `${c.thickness_pt}pt`, c.protection].filter(Boolean).join(' · '))}">
         <span>${c.card_number ? '#' + escapeHtml(c.card_number) + ' ' : ''}${escapeHtml(c.player)} <strong>×${c.qty}</strong></span>
         <button type="button" data-quick-inc="${c.id}" aria-label="Add 1 copy of ${escapeHtml(c.player)}">+1</button>
       </span>
@@ -354,10 +460,12 @@ function renderRecentTape(recent) {
       .join('');
 }
 
-// --- Summary & Stats ---
+// --- Summary ---
 function renderSummary(summary) {
   state.summary = summary;
+  if (summary.settings) state.settings = summary.settings;
   const s = summary.stats;
+
   $('#stat-total').textContent = s.total_cards.toLocaleString();
   $('#stat-unique').textContent = s.unique_cards.toLocaleString();
   $('#stat-extras').textContent = s.extra_copies.toLocaleString();
@@ -366,6 +474,7 @@ function renderSummary(summary) {
   $('#tab-badge-all').textContent = s.unique_cards.toLocaleString();
   $('#tab-badge-dupes').textContent = `${s.extra_copies.toLocaleString()} extras`;
   $('#tab-badge-sets').textContent = s.sets_count.toLocaleString();
+  $('#tab-badge-needs').textContent = s.needs_upgrade > 0 ? `${s.needs_upgrade} needs` : `${(state.settings.pinned_pcs || []).length} PC`;
 
   $('#dupes-unique-count').textContent = s.dupe_unique_cards.toLocaleString();
   $('#dupes-extras-count').textContent = s.extra_copies.toLocaleString();
@@ -373,19 +482,32 @@ function renderSummary(summary) {
 
   updateDynamicFacets(summary.facets);
   renderRecentTape(summary.recent);
+  updateIntakeLiveHints();
 }
 
 // --- Table Rendering ---
+function plateBadgeHtml(c) {
+  if (!c.is_plate && c.material !== 'Printing Plate') return '';
+  const color = (c.plate_color || '').toLowerCase();
+  const cls = ['cyan', 'magenta', 'yellow', 'black'].includes(color)
+    ? `badge-plate-${color}`
+    : 'badge-hit';
+  const label = c.plate_color ? `${c.plate_color.toUpperCase()} PLATE` : 'PLATE 1/1';
+  return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
+}
+
 function buildCardRow(c, index) {
   const tr = document.createElement('tr');
   tr.dataset.id = String(c.id);
-  // Defer rendering strictly for rows below the initial fold (defer-rendering-heavy-content guidance)
-  if (index >= 20) {
-    tr.classList.add('deferred-row');
-  }
+  if (index >= 20) tr.classList.add('deferred-row');
 
   const extras = Math.max(0, c.qty - 1);
   const tags = [];
+  if (c.card_format && c.card_format !== 'Single') {
+    tags.push(`<span class="badge badge-multi">${escapeHtml(c.card_format)}</span>`);
+  }
+  const pb = plateBadgeHtml(c);
+  if (pb) tags.push(pb);
   if (c.is_rookie) tags.push('<span class="badge badge-rc">RC</span>');
   if (c.is_auto) tags.push('<span class="badge badge-hit">AUTO</span>');
   if (c.is_mem) tags.push('<span class="badge badge-hit">MEM</span>');
@@ -396,7 +518,9 @@ function buildCardRow(c, index) {
 
   const checked = state.selectedIds.has(c.id) ? 'checked' : '';
   const numSortVal = c.card_number_num ?? 9999999;
-  const valSortVal = c.est_value ?? -1;
+  const thumb = c.photo_front
+    ? `<img src="/photos/${encodeURIComponent(c.photo_front)}" alt="" class="thumb-dot"> `
+    : '';
 
   tr.innerHTML = `
     <td class="col-check">
@@ -404,7 +528,7 @@ function buildCardRow(c, index) {
     </td>
     <th scope="row" data-value="${escapeHtml(c.player)}">
       <div class="player-cell">
-        <span class="player-name">${escapeHtml(c.player)}</span>
+        <span class="player-name">${thumb}${escapeHtml(c.player)}</span>
         ${tags.length ? `<div class="tag-row">${tags.join('')}</div>` : ''}
       </div>
     </th>
@@ -419,6 +543,14 @@ function buildCardRow(c, index) {
     <td data-value="${escapeHtml(c.team)}">
       ${c.team ? `<span class="team-code">${escapeHtml(c.team)}</span>` : '<span class="muted">—</span>'}
     </td>
+    <td data-value="${c.thickness_pt || 35}">
+      <div><span class="pt-pill">${c.thickness_pt || 35}pt</span></div>
+      <div class="set-variant">${escapeHtml(c.material || 'Standard')}</div>
+    </td>
+    <td data-value="${escapeHtml(c.protection || '')}">
+      <div>${escapeHtml(c.protection || 'Inner Sleeve')}</div>
+      ${c.needs_upgrade ? `<div class="tag-row"><span class="badge badge-upgrade">Needs ${escapeHtml(c.target_protection)}</span></div>` : ''}
+    </td>
     <td data-value="${c.qty}">
       <div class="qty-cell">
         <div class="qty-stepper">
@@ -426,14 +558,13 @@ function buildCardRow(c, index) {
           <span>${c.qty}</span>
           <button type="button" data-qty-delta="1" data-id="${c.id}" aria-label="Increase quantity of ${escapeHtml(c.player)}">+</button>
         </div>
-        ${extras > 0 ? `<span class="badge badge-dupe">+${extras} dupe${extras > 1 ? 's' : ''}</span>` : ''}
+        ${extras > 0 ? `<span class="badge badge-dupe">+${extras}</span>` : ''}
       </div>
     </td>
     <td data-value="${escapeHtml(c.location)}">
       <div>${escapeHtml(c.location) || '<span class="muted">Unassigned</span>'}</div>
-      <div class="set-variant">${escapeHtml(c.condition)}</div>
+      <div class="set-variant">${escapeHtml(c.condition)}${c.est_value !== null && c.est_value !== undefined ? ' · ' + formatMoney(c.est_value) : ''}</div>
     </td>
-    <td data-value="${valSortVal}">${formatMoney(c.est_value)}</td>
     <td class="col-actions">
       <div class="row-actions">
         ${state.activeTab === 'dupes' && extras > 0
@@ -451,7 +582,6 @@ function renderTable(data) {
   state.cardsById.clear();
   for (const c of data.items) state.cardsById.set(c.id, c);
 
-  // Clean up selections that are no longer visible
   for (const id of [...state.selectedIds]) {
     if (!state.cardsById.has(id)) state.selectedIds.delete(id);
   }
@@ -460,12 +590,15 @@ function renderTable(data) {
   const tbody = $('#cards-tbody');
   const wrapper = $('#table-wrapper');
   const empty = $('#empty-state');
+  const editVisibleBtn = $('#btn-edit-visible-lines');
 
   const isFiltered = Boolean(
     state.q ||
     state.season ||
     state.set_name ||
     state.team ||
+    state.material ||
+    state.protection ||
     state.location ||
     state.viewFilter !== 'all' ||
     state.activeTab === 'dupes'
@@ -475,6 +608,7 @@ function renderTable(data) {
   const extraText = data.extras > 0 ? ` · ${data.extras.toLocaleString()} extra dupe${data.extras === 1 ? '' : 's'}` : '';
   $('#results-summary').textContent =
     `Showing ${data.items.length.toLocaleString()} of ${data.total.toLocaleString()} unique cards (${data.total_qty.toLocaleString()} physical${extraText})`;
+  editVisibleBtn.hidden = data.items.length === 0;
 
   if (!data.items.length) {
     tbody.innerHTML = '';
@@ -484,12 +618,11 @@ function renderTable(data) {
     if (totalOwned === 0) {
       $('#empty-title').textContent = 'Your hockey card box is empty';
       $('#empty-desc').innerHTML =
-        'Start logging cards in <strong>Quick Stack Entry</strong> above — dupes are detected and merged automatically as you type.';
+        'Start logging cards in <strong>Quick Stack Entry</strong> above — dupes merge automatically, multi-player cards split cleanly, and your protection rules auto-sleeve as you go.';
       $('#empty-starter-actions').hidden = false;
     } else if (state.activeTab === 'dupes') {
       $('#empty-title').textContent = 'No duplicates or trade cards match';
-      $('#empty-desc').textContent =
-        'Cards with quantity 2+ or marked "For Trade" will show up here automatically.';
+      $('#empty-desc').textContent = 'Cards with quantity 2+ or marked "For Trade" show up here automatically.';
       $('#empty-starter-actions').hidden = true;
     } else {
       $('#empty-title').textContent = 'No cards match your current filters';
@@ -507,14 +640,11 @@ function renderTable(data) {
   tbody.innerHTML = '';
   tbody.appendChild(frag);
 
-  // Clear previous aria-sort after a fresh query load
-  for (const th of $$('#cards-table thead th')) {
-    th.removeAttribute('aria-sort');
-  }
+  for (const th of $$('#cards-table thead th')) th.removeAttribute('aria-sort');
   $('#select-all-visible').checked = false;
 }
 
-// --- Sortable Table (following sortable-table guidance) ---
+// --- Sortable Table ---
 function setupSortableTable() {
   const table = $('#cards-table');
   const tbody = $('#cards-tbody');
@@ -535,11 +665,8 @@ function setupSortableTable() {
 
   function reorder(container, orderedRows) {
     for (const row of orderedRows) {
-      if (typeof container.moveBefore === 'function') {
-        container.moveBefore(row, null);
-      } else {
-        container.appendChild(row);
-      }
+      if (typeof container.moveBefore === 'function') container.moveBefore(row, null);
+      else container.appendChild(row);
     }
   }
 
@@ -547,12 +674,8 @@ function setupSortableTable() {
     const th = button.closest('th');
     if (!th) return;
     const direction = th.getAttribute('aria-sort') === 'ascending' ? 'descending' : 'ascending';
-
-    for (const header of table.tHead.rows[0].cells) {
-      header.removeAttribute('aria-sort');
-    }
+    for (const header of table.tHead.rows[0].cells) header.removeAttribute('aria-sort');
     th.setAttribute('aria-sort', direction);
-
     const rows = sortRows([...tbody.rows], th.cellIndex, th.dataset.type || 'text', direction);
     reorder(tbody, rows);
     status.textContent = `Sorted by ${button.textContent.trim()}, ${direction}, ${rows.length} rows`;
@@ -562,7 +685,6 @@ function setupSortableTable() {
     if (event.command === '--sort') sortBy(event.source);
   });
 
-  // Mandatory fallback only when invoker commands are unsupported
   if (!('commandForElement' in HTMLButtonElement.prototype)) {
     for (const button of table.tHead.querySelectorAll('button[command="--sort"]')) {
       button.addEventListener('click', () => sortBy(button));
@@ -570,15 +692,210 @@ function setupSortableTable() {
   }
 }
 
-// --- Bulk Selection ---
-function updateBulkBar() {
-  const bar = $('#bulk-bar');
-  const count = state.selectedIds.size;
-  bar.hidden = count === 0;
-  $('#bulk-count').textContent = `${count} card${count === 1 ? '' : 's'} selected`;
+// --- True-Scale pt Thickness Visualizer ---
+function getInitialPxPerMm() {
+  try {
+    const saved = Number.parseFloat(localStorage.getItem('rinkbox-px-per-mm'));
+    if (Number.isFinite(saved) && saved >= 2 && saved <= 12) return saved;
+  } catch {}
+  // Default: basic 15.6" 1920x1080 laptop screen
+  const dpr = window.devicePixelRatio || 1;
+  const ppi = Math.hypot(1920, 1080) / 15.6;
+  return (ppi / dpr) / 25.4;
 }
 
-// --- Sets & Checklists Rendering ---
+function setPxPerMm(val) {
+  state.pxPerMm = Math.min(8, Math.max(2, Number(val)));
+  try {
+    localStorage.setItem('rinkbox-px-per-mm', state.pxPerMm.toFixed(4));
+  } catch {}
+  renderPtGauge();
+}
+
+function renderPtGauge() {
+  const pxPerMm = state.pxPerMm || getInitialPxPerMm();
+  const slider = $('#pt-cal-slider');
+  slider.value = pxPerMm.toFixed(2);
+  const refCardWidthPx = 63.5 * pxPerMm;
+  $('#pt-ref-card').style.width = `${Math.round(refCardWidthPx)}px`;
+  const effectivePpi = Math.round(pxPerMm * 25.4 * (window.devicePixelRatio || 1));
+  $('#pt-cal-readout').textContent = ` · ${pxPerMm.toFixed(2)} CSS px/mm (~${effectivePpi} PPI @ ${window.devicePixelRatio || 1}x zoom)`;
+
+  const list = $('#pt-gauge-list');
+  list.innerHTML = PT_SIZES.map((item) => {
+    const hPx = Math.max(1.5, item.mm * pxPerMm);
+    return `
+      <div class="pt-gauge-row">
+        <div class="pt-bar-well" title="Physical height: ${item.mm.toFixed(2)} mm (${hPx.toFixed(1)} CSS px)">
+          <div class="pt-real-bar" style="height:${hPx.toFixed(2)}px"></div>
+        </div>
+        <div class="pt-size-meta">
+          <strong>${item.label}</strong>
+          <span>${item.mm.toFixed(2)} mm</span>
+        </div>
+        <div class="pt-examples">
+          <div>${escapeHtml(item.examples)}</div>
+          <div class="pt-tip">${escapeHtml(item.sleeveTip)}</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" data-pick-pt="${item.pt}">Use ${item.label}</button>
+      </div>
+    `;
+  }).join('');
+}
+
+function openPtGauge(targetSelectId = 'in-pt') {
+  state.ptTargetSelectId = targetSelectId;
+  if (!state.pxPerMm) state.pxPerMm = getInitialPxPerMm();
+  renderPtGauge();
+  $('#pt-gauge-dialog').showModal();
+}
+
+// --- Base Defaults & Auto-Protection Rules Dialog ---
+function describeRuleMatch(m = {}) {
+  const bits = [];
+  if (m.player) bits.push(`Player contains "${m.player}"`);
+  if (m.is_pc) bits.push('PC');
+  if (m.set_contains) bits.push(`Set contains "${m.set_contains}"`);
+  if (m.material) bits.push(`Stock = ${m.material}`);
+  if (m.min_pt) bits.push(`≥ ${m.min_pt}pt`);
+  if (m.is_plate) bits.push('Printing Plate');
+  if (m.is_auto) bits.push('Auto');
+  if (m.is_mem) bits.push('Mem/Patch');
+  if (m.is_rookie) bits.push('Rookie');
+  return bits.length ? bits.join(' + ') : 'Any card';
+}
+
+function renderRulesList() {
+  const list = $('#rules-list');
+  if (!state.draftRules.length) {
+    list.innerHTML = '<p class="muted">No custom rules yet — all cards will use your Fallback Protection.</p>';
+    return;
+  }
+  list.innerHTML = state.draftRules
+    .map(
+      (r, idx) => `
+      <div class="rule-item${r.enabled === false ? ' is-disabled' : ''}" data-rule-idx="${idx}">
+        <div class="rule-item-left">
+          <input type="checkbox" data-rule-toggle="${idx}" ${r.enabled !== false ? 'checked' : ''} aria-label="Enable rule">
+          <strong>${idx + 1}. ${escapeHtml(r.name || describeRuleMatch(r.match))}</strong>
+          <span class="muted">(${escapeHtml(describeRuleMatch(r.match))})</span>
+          <span class="badge badge-trade">→ ${escapeHtml(r.protection)}</span>
+        </div>
+        <div class="rule-item-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-rule-up="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="Move rule up">↑</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-rule-down="${idx}" ${idx === state.draftRules.length - 1 ? 'disabled' : ''} aria-label="Move rule down">↓</button>
+          <button type="button" class="btn btn-danger btn-sm" data-rule-del="${idx}">Remove</button>
+        </div>
+      </div>
+    `
+    )
+    .join('');
+}
+
+function openRulesDialog() {
+  const base = state.settings.base_defaults || DEFAULT_SETTINGS.base_defaults;
+  $('#cfg-def-condition').value = base.condition || 'NM-MT';
+  $('#cfg-def-material').value = base.material || 'Standard';
+  $('#cfg-def-pt').value = String(base.thickness_pt || 35);
+  $('#cfg-def-protection').value = base.protection || 'Inner Sleeve';
+  $('#cfg-def-location').value = base.location || '';
+  state.draftRules = structuredClone(state.settings.protection_rules || []);
+  renderRulesList();
+  $('#rules-dialog').showModal();
+}
+
+async function saveRulesFromDialog() {
+  const nextSettings = {
+    base_defaults: {
+      condition: $('#cfg-def-condition').value,
+      material: $('#cfg-def-material').value,
+      thickness_pt: Number($('#cfg-def-pt').value) || 35,
+      protection: $('#cfg-def-protection').value,
+      location: $('#cfg-def-location').value.trim()
+    },
+    protection_rules: state.draftRules
+  };
+  const { settings } = await api('/api/settings', { method: 'PUT', body: nextSettings });
+  state.settings = settings;
+  updateIntakeLiveHints();
+  $('#rules-dialog').close();
+  showToast('Saved base defaults & auto-protection rules.');
+}
+
+// --- Power Bulk Edit & Line-by-Line Editor ---
+function setBulkEditMode(mode) {
+  for (const btn of $$('[data-bulk-mode]')) {
+    const active = btn.dataset.bulkMode === mode;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  }
+  $('#bulk-batch-form').hidden = mode !== 'batch';
+  $('#bulk-lines-panel').hidden = mode !== 'lines';
+}
+
+function renderBulkLinesTable(cards) {
+  const tbody = $('#bulk-lines-tbody');
+  const matOpts = CARD_MATERIALS.map((m) => `<option value="${escapeHtml(m.value)}">${escapeHtml(m.value)}</option>`).join('');
+  const ptOpts = PT_SIZES.map((p) => `<option value="${p.pt}">${p.label}</option>`).join('');
+  const protOpts = PROTECTION_TYPES.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+  const targetOpts = '<option value="">—</option>' + protOpts;
+
+  tbody.innerHTML = cards
+    .map(
+      (c) => `
+      <tr data-line-id="${c.id}">
+        <td style="width:72px"><input data-field="card_number" value="${escapeHtml(c.card_number)}"></td>
+        <td style="min-width:170px"><input data-field="player" value="${escapeHtml(c.player)}"></td>
+        <td style="min-width:110px"><input data-field="variant" value="${escapeHtml(c.variant)}"></td>
+        <td style="min-width:115px"><select data-field="material">${matOpts}</select></td>
+        <td style="width:82px"><select data-field="thickness_pt">${ptOpts}</select></td>
+        <td style="min-width:125px"><select data-field="protection">${protOpts}</select></td>
+        <td style="min-width:115px"><select data-field="target_protection">${targetOpts}</select></td>
+        <td style="min-width:115px"><input data-field="location" list="dl-locations" value="${escapeHtml(c.location)}"></td>
+        <td style="width:62px"><input data-field="qty" type="number" min="1" value="${c.qty}"></td>
+      </tr>
+    `
+    )
+    .join('');
+
+  // Set current select values cleanly
+  cards.forEach((c) => {
+    const row = tbody.querySelector(`tr[data-line-id="${c.id}"]`);
+    if (!row) return;
+    row.querySelector('[data-field="material"]').value = c.material || 'Standard';
+    row.querySelector('[data-field="thickness_pt"]').value = String(c.thickness_pt || 35);
+    row.querySelector('[data-field="protection"]').value = c.protection || 'Inner Sleeve';
+    row.querySelector('[data-field="target_protection"]').value = c.target_protection || '';
+  });
+}
+
+function openBulkEditDialog(cards, title = null, defaultMode = 'batch') {
+  if (!cards || !cards.length) {
+    showToast('Select at least one card first.');
+    return;
+  }
+  state.bulkEditCards = cards;
+  $('#bulk-edit-title').textContent = title || `Bulk Edit ${cards.length} Card${cards.length === 1 ? '' : 's'}`;
+  $('#bulk-batch-desc').textContent = `Updating ${cards.length} card${cards.length === 1 ? '' : 's'}. Only fields you change below will be modified.`;
+
+  // Reset batch inputs
+  $('#be-material').value = '';
+  $('#be-pt').value = '';
+  $('#be-protection').value = '';
+  $('#be-target-protection').value = '__unchanged__';
+  $('#be-location').value = '';
+  $('#be-condition').value = '';
+  $('#be-pc').value = '';
+  $('#be-trade').value = '';
+  $('#be-plate').value = '';
+  $('#be-reapply-rules').checked = false;
+
+  renderBulkLinesTable(cards);
+  setBulkEditMode(defaultMode);
+  $('#bulk-edit-dialog').showModal();
+}
+
+// --- Sets & Checklists ---
 async function loadSetsView() {
   const { sets } = await api('/api/sets');
   const grid = $('#sets-grid');
@@ -602,52 +919,32 @@ async function loadSetsView() {
       for (const c of s.cards) {
         if (c.card_number_num !== null && c.card_number_num !== undefined && /^\d+$/.test(c.card_number)) {
           const prev = byNum.get(c.card_number_num);
-          if (!prev) {
-            byNum.set(c.card_number_num, { ...c });
-          } else {
-            prev.qty += c.qty;
-          }
+          if (!prev) byNum.set(c.card_number_num, { ...c });
+          else prev.qty += c.qty;
         } else {
           nonNumeric.push(c);
         }
       }
 
       const tiles = [];
-      const maxNum = s.max_card_num || 0;
-      const cap = Math.min(maxNum, 500);
+      const cap = Math.min(s.max_card_num || 0, 500);
       if (showGaps && cap > 0 && byNum.size > 0) {
         for (let n = 1; n <= cap; n++) {
           const card = byNum.get(n);
           if (card) {
             const cls = card.qty > 1 ? 'is-dupe' : 'is-owned';
             tiles.push(`
-              <button type="button" class="checklist-tile ${cls}"
-                data-tile-inc="${card.id}"
+              <button type="button" class="checklist-tile ${cls}" data-tile-inc="${card.id}"
                 title="#${n} ${escapeHtml(card.player)} (Owned ×${card.qty}) — Click for +1">
-                <span>#${n}</span>
-                <span class="tile-qty">×${card.qty}</span>
+                <span>#${n}</span><span class="tile-qty">×${card.qty}</span>
               </button>
             `);
           } else {
             tiles.push(`
               <button type="button" class="checklist-tile is-missing"
-                data-tile-missing="${n}"
-                data-season="${escapeHtml(s.season)}"
-                data-set="${escapeHtml(s.set_name)}"
-                title="Missing #${n} — Click to add in Quick Entry">
+                data-tile-missing="${n}" data-season="${escapeHtml(s.season)}" data-set="${escapeHtml(s.set_name)}"
+                title="Missing #${n} — Click to add">
                 <span>#${n}</span>
-              </button>
-            `);
-          }
-        }
-        // Any cards above cap
-        for (const [n, card] of byNum.entries()) {
-          if (n > cap) {
-            const cls = card.qty > 1 ? 'is-dupe' : 'is-owned';
-            tiles.push(`
-              <button type="button" class="checklist-tile ${cls}" data-tile-inc="${card.id}"
-                title="#${n} ${escapeHtml(card.player)} (Owned ×${card.qty})">
-                <span>#${n}</span><span class="tile-qty">×${card.qty}</span>
               </button>
             `);
           }
@@ -669,8 +966,7 @@ async function loadSetsView() {
         tiles.push(`
           <button type="button" class="checklist-tile ${cls}" data-tile-inc="${c.id}"
             title="${escapeHtml(c.card_number || c.player)} (Owned ×${c.qty}) — Click for +1">
-            <span>${escapeHtml(c.card_number || c.player.slice(0, 5))}</span>
-            <span class="tile-qty">×${c.qty}</span>
+            <span>${escapeHtml(c.card_number || c.player.slice(0, 5))}</span><span class="tile-qty">×${c.qty}</span>
           </button>
         `);
       }
@@ -685,13 +981,19 @@ async function loadSetsView() {
                 <span><strong>${s.total_cards}</strong> total</span>
                 ${s.extra_copies > 0 ? `<span class="badge badge-dupe">+${s.extra_copies} extras</span>` : ''}
                 ${s.rookies > 0 ? `<span class="badge badge-rc">${s.rookies} RC</span>` : ''}
+                ${s.plates > 0 ? `<span class="badge badge-plate-cyan">${s.plates} Plate</span>` : ''}
               </div>
             </div>
             <div class="set-card-actions">
+              <button type="button" class="btn btn-sm btn-primary"
+                data-bulk-edit-set-season="${escapeHtml(s.season)}"
+                data-bulk-edit-set-name="${escapeHtml(s.set_name)}">
+                Bulk Edit Set
+              </button>
               <button type="button" class="btn btn-sm btn-secondary"
                 data-use-set-season="${escapeHtml(s.season)}"
                 data-use-set-name="${escapeHtml(s.set_name)}">
-                Use in Quick Entry
+                Use in Entry
               </button>
               <button type="button" class="btn btn-sm btn-secondary"
                 data-filter-set-season="${escapeHtml(s.season)}"
@@ -707,6 +1009,161 @@ async function loadSetsView() {
     .join('');
 }
 
+// --- PC & Supplies Tab ---
+async function loadPcAndSuppliesView() {
+  const pinned = state.settings?.pinned_pcs || [];
+  if (!state.activePcPlayer && pinned.length) {
+    state.activePcPlayer = pinned[0];
+  } else if (state.activePcPlayer && pinned.length && !pinned.includes(state.activePcPlayer)) {
+    state.activePcPlayer = pinned[0];
+  }
+
+  renderPinnedPcBar(pinned);
+  await Promise.all([renderPcDetail(state.activePcPlayer), renderSuppliesList()]);
+}
+
+function renderPinnedPcBar(pinned) {
+  const bar = $('#pc-pinned-bar');
+  if (!pinned.length) {
+    bar.innerHTML = '<span class="muted">No players pinned yet — type a player above (like Connor Zary) and click Pin PC.</span>';
+    return;
+  }
+  bar.innerHTML = pinned
+    .map(
+      (p) => `
+      <span class="pc-pin-chip${p === state.activePcPlayer ? ' is-active' : ''}">
+        <button type="button" data-select-pc="${escapeHtml(p)}">${escapeHtml(p)}</button>
+        <button type="button" class="pc-unpin" data-unpin-pc="${escapeHtml(p)}" aria-label="Unpin ${escapeHtml(p)}">&times;</button>
+      </span>
+    `
+    )
+    .join('');
+}
+
+async function renderPcDetail(playerName) {
+  const body = $('#pc-detail-body');
+  if (!playerName) {
+    body.innerHTML = '';
+    return;
+  }
+  const data = await api(`/api/pc?player=${encodeURIComponent(playerName)}`);
+  if (!data.cards.length) {
+    body.innerHTML = `<p class="muted">No cards matching <strong>${escapeHtml(playerName)}</strong> yet.</p>`;
+    return;
+  }
+
+  const cmykHtml = ['Cyan', 'Magenta', 'Yellow', 'Black']
+    .map((color) => {
+      const owned = data.plates[color] || [];
+      return `
+        <div class="cmyk-slot cmyk-${color.toLowerCase()}${owned.length ? ' is-owned' : ''}">
+          <span class="cmyk-title">${color} 1/1</span>
+          <span class="cmyk-count">${owned.length ? `${owned.length} owned` : 'Missing'}</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  const rainbowsHtml = data.rainbows
+    .map(
+      (g) => `
+      <div class="rainbow-group">
+        <div class="rainbow-group-title">${escapeHtml(g.key)}</div>
+        <div class="rainbow-pills">
+          ${g.cards
+            .map(
+              (c) => `
+            <button type="button" class="rainbow-card-btn" data-pc-edit="${c.id}">
+              <span>${escapeHtml(c.variant)}${c.serial_number ? ' ' + escapeHtml(c.serial_number) : ''}</span>
+              ${c.card_format !== 'Single' ? `<span class="badge badge-multi">${escapeHtml(c.card_format)}</span>` : ''}
+              <span class="pt-pill">${c.thickness_pt}pt</span>
+              <span class="muted">${escapeHtml(c.protection)}</span>
+              ${c.qty > 1 ? `<span class="badge badge-dupe">×${c.qty}</span>` : ''}
+              ${c.needs_upgrade ? `<span class="badge badge-upgrade">Needs ${escapeHtml(c.target_protection)}</span>` : ''}
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+    `
+    )
+    .join('');
+
+  body.innerHTML = `
+    <div class="header-stats">
+      <div class="stat-pill"><dt>Unique</dt><dd>${data.stats.unique}</dd></div>
+      <div class="stat-pill"><dt>Total</dt><dd>${data.stats.total}</dd></div>
+      <div class="stat-pill"><dt>Multi-Player</dt><dd>${data.stats.multi_player}</dd></div>
+      <div class="stat-pill"><dt>Plates 1/1</dt><dd>${data.stats.plates}</dd></div>
+      <div class="stat-pill stat-pill-dupes"><dt>Needs Case</dt><dd>${data.stats.needs_upgrade}</dd></div>
+    </div>
+    <div>
+      <h3 style="margin:0.5rem 0 0.4rem;font-size:0.86rem;">CMYK Printing Plates (1/1)</h3>
+      <div class="cmyk-grid">${cmykHtml}</div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:0.5rem;margin-top:0.5rem;">
+      <h3 style="margin:0;font-size:0.86rem;">Cards &amp; Rainbows (Singles + Multi-Player)</h3>
+      ${rainbowsHtml}
+    </div>
+  `;
+}
+
+async function renderSuppliesList() {
+  const data = await api('/api/supplies-needed');
+  const body = $('#supplies-body');
+
+  if (!data.buckets.length) {
+    body.innerHTML = `
+      <div class="empty-state" style="padding:1.5rem 1rem;">
+        <h3>All sleeved up!</h3>
+        <p>No cards are currently flagged as needing an upgrade. Set <strong>Needs Upgrade To</strong> on a card (or click <strong>Check Rules for Upgrades</strong>) when you're out of Mag-Touches or thick sleeves.</p>
+      </div>
+    `;
+    return;
+  }
+
+  body.innerHTML = data.buckets
+    .map(
+      (b) => `
+      <div class="supply-bucket">
+        <div class="supply-bucket-head">
+          <div>
+            <strong>${escapeHtml(b.key)}</strong>
+            <span class="badge badge-upgrade">${b.cards_count} needed</span>
+            ${b.shortfall > 0 ? `<span class="badge badge-dupe">Buy ${b.shortfall}</span>` : '<span class="badge badge-pc">In stock</span>'}
+          </div>
+          <label class="supply-stock-control">
+            <span>On hand:</span>
+            <input type="number" min="0" value="${b.on_hand}" data-supply-key="${escapeHtml(b.key)}">
+          </label>
+        </div>
+        <div class="supply-card-list">
+          ${b.cards
+            .map(
+              (c) => `
+            <div class="supply-card-item">
+              <span><strong>${escapeHtml(c.player)}</strong> · ${escapeHtml([c.season, c.set_name, c.card_number ? '#' + c.card_number : '', c.variant !== 'Base' ? c.variant : ''].filter(Boolean).join(' '))} <span class="muted">(in ${escapeHtml(c.protection)})</span></span>
+              <button type="button" class="btn btn-sm btn-primary" data-mark-upgraded="${c.id}" data-new-prot="${escapeHtml(c.target_protection)}">Mark Cased</button>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+    `
+    )
+    .join('');
+}
+
+// --- Bulk Bar ---
+function updateBulkBar() {
+  const bar = $('#bulk-bar');
+  const count = state.selectedIds.size;
+  bar.hidden = count === 0;
+  $('#bulk-count').textContent = `${count} card${count === 1 ? '' : 's'} selected`;
+}
+
 // --- Data Loading ---
 async function loadCards() {
   const effectiveView = state.activeTab === 'dupes' ? 'trade' : state.viewFilter;
@@ -716,6 +1173,8 @@ async function loadCards() {
     season: state.season,
     set_name: state.set_name,
     team: state.team,
+    material: state.material,
+    protection: state.protection,
     location: state.location,
     limit: '1000'
   });
@@ -726,14 +1185,11 @@ async function loadCards() {
 async function refreshAll() {
   const summary = await api('/api/summary');
   renderSummary(summary);
-  if (state.activeTab === 'sets') {
-    await loadSetsView();
-  } else {
-    await loadCards();
-  }
+  if (state.activeTab === 'sets') await loadSetsView();
+  else if (state.activeTab === 'pc') await loadPcAndSuppliesView();
+  else await loadCards();
 }
 
-// --- Tab Switching ---
 function switchTab(tab) {
   state.activeTab = tab;
   for (const btn of $$('.view-tab')) {
@@ -744,60 +1200,63 @@ function switchTab(tab) {
 
   const invPanel = $('#panel-inventory');
   const setsPanel = $('#panel-sets');
-  const dupesBanner = $('#dupes-banner');
-  const quickPills = $('#quick-filter-pills');
+  const pcPanel = $('#panel-pc');
+
+  invPanel.classList.toggle('is-inactive', tab !== 'inventory' && tab !== 'dupes');
+  setsPanel.classList.toggle('is-inactive', tab !== 'sets');
+  pcPanel.classList.toggle('is-inactive', tab !== 'pc');
 
   if (tab === 'sets') {
-    invPanel.classList.add('is-inactive');
-    setsPanel.classList.remove('is-inactive');
     loadSetsView();
+  } else if (tab === 'pc') {
+    loadPcAndSuppliesView();
   } else {
-    setsPanel.classList.add('is-inactive');
-    invPanel.classList.remove('is-inactive');
-    dupesBanner.hidden = tab !== 'dupes';
-    quickPills.hidden = tab === 'dupes';
+    $('#dupes-banner').hidden = tab !== 'dupes';
+    $('#quick-filter-pills').hidden = tab === 'dupes';
     loadCards();
   }
 }
 
-// --- Intake Submission & Quick Reset ---
+// --- Intake Submit ---
 function resetCardFieldsAfterAdd() {
   const lockSet = $('#intake-lock-set').checked;
   if (!lockSet) {
     $('#in-season').value = '';
     $('#in-set').value = '';
     $('#in-location').value = '';
+    $('#in-material').value = '';
+    $('#in-pt').value = '';
   }
   $('#in-number').value = '';
   $('#in-player').value = '';
   $('#in-team').value = '';
   $('#in-variant').value = 'Base';
   $('#in-qty').value = '1';
+  $('#in-protection').value = 'Auto';
+  $('#in-target-protection').value = '';
   $('#in-serial').value = '';
   $('#in-graded').value = '';
   $('#in-value').value = '';
-  for (const id of ['#in-rookie', '#in-auto', '#in-mem', '#in-insert', '#in-pc', '#in-trade']) {
+  $('#in-plate-color').value = '';
+  $('#in-plate-color-wrap').hidden = true;
+  for (const id of ['#in-rookie', '#in-auto', '#in-mem', '#in-plate', '#in-insert', '#in-pc', '#in-trade']) {
     $(id).checked = false;
   }
   state.matches = [];
   state.exactMatch = null;
   renderDupeRadar();
+  updateIntakeLiveHints();
   $('#in-number').focus();
 }
 
 async function incrementCardWithUndo(id, delta = 1) {
-  const res = await api(`/api/cards/${id}/qty`, {
-    method: 'POST',
-    body: { delta }
-  });
+  const res = await api(`/api/cards/${id}/qty`, { method: 'POST', body: { delta } });
   await refreshAll();
   const c = res.card;
   const label = `${c.card_number ? '#' + c.card_number + ' ' : ''}${c.player}`;
   showToast(
     delta > 0 ? `+${delta} ${label} (now ×${c.qty})` : `${delta} ${label} (now ×${c.qty})`,
-    {
-      undo: () => api(`/api/cards/${id}/qty`, { method: 'POST', body: { delta: -delta } })
-    }
+    { undo: () => api(`/api/cards/${id}/qty`, { method: 'POST', body: { delta: -delta } }) }
   );
   return res;
 }
@@ -809,7 +1268,6 @@ async function handleIntakeSubmit(e) {
   const qtyToAdd = Math.max(1, Number.parseInt($('#in-qty').value || '1', 10) || 1);
   const playerVal = $('#in-player').value.trim();
 
-  // Super-fast card # dupe flow: if player is blank but exact match exists, increment it!
   if (!playerVal && state.exactMatch) {
     await incrementCardWithUndo(state.exactMatch.id, qtyToAdd);
     resetCardFieldsAfterAdd();
@@ -829,6 +1287,10 @@ async function handleIntakeSubmit(e) {
     player: playerVal,
     team: $('#in-team').value.trim(),
     variant: $('#in-variant').value.trim() || 'Base',
+    material: $('#in-material').value,
+    thickness_pt: $('#in-pt').value,
+    protection: $('#in-protection').value,
+    target_protection: $('#in-target-protection').value,
     serial_number: $('#in-serial').value.trim(),
     graded: $('#in-graded').value.trim(),
     qty: qtyToAdd,
@@ -838,6 +1300,8 @@ async function handleIntakeSubmit(e) {
     is_rookie: $('#in-rookie').checked ? 1 : 0,
     is_auto: $('#in-auto').checked ? 1 : 0,
     is_mem: $('#in-mem').checked ? 1 : 0,
+    is_plate: $('#in-plate').checked ? 1 : 0,
+    plate_color: $('#in-plate').checked ? $('#in-plate-color').value : '',
     is_insert: $('#in-insert').checked ? 1 : 0,
     is_pc: $('#in-pc').checked ? 1 : 0,
     for_trade: $('#in-trade').checked ? 1 : 0,
@@ -854,7 +1318,7 @@ async function handleIntakeSubmit(e) {
         undo: () => api(`/api/cards/${c.id}/qty`, { method: 'POST', body: { delta: -result.delta } })
       });
     } else {
-      showToast(`Added ${label} (×${c.qty})`, {
+      showToast(`Added ${label} (${c.thickness_pt}pt · ${c.protection})`, {
         undo: () => api(`/api/cards/${c.id}`, { method: 'DELETE' })
       });
     }
@@ -866,7 +1330,7 @@ async function handleIntakeSubmit(e) {
   }
 }
 
-// --- Edit Dialog ---
+// --- Edit Single Card Dialog ---
 function openEditDialog(id) {
   const card = state.cardsById.get(Number(id));
   if (!card) {
@@ -876,6 +1340,18 @@ function openEditDialog(id) {
   populateAndShowEdit(card);
 }
 
+function renderEditPhotoPreview(side, filename) {
+  const box = $(side === 'back' ? '#ed-photo-back-preview' : '#ed-photo-front-preview');
+  const clearBtn = $(side === 'back' ? '#btn-clear-back' : '#btn-clear-front');
+  if (filename) {
+    box.innerHTML = `<img src="/photos/${encodeURIComponent(filename)}" alt="Card ${side} photo">`;
+    clearBtn.hidden = false;
+  } else {
+    box.innerHTML = '<span class="muted">No photo attached</span>';
+    clearBtn.hidden = true;
+  }
+}
+
 function populateAndShowEdit(c) {
   $('#ed-id').value = c.id;
   $('#ed-season').value = c.season || '';
@@ -883,7 +1359,13 @@ function populateAndShowEdit(c) {
   $('#ed-number').value = c.card_number || '';
   $('#ed-player').value = c.player || '';
   $('#ed-team').value = c.team || '';
+  $('#ed-format').value = c.card_format || 'Single';
   $('#ed-variant').value = c.variant || 'Base';
+  $('#ed-material').value = c.material || 'Standard';
+  $('#ed-pt').value = String(c.thickness_pt || 35);
+  $('#ed-plate-color').value = c.plate_color || '';
+  $('#ed-protection').value = c.protection || 'Inner Sleeve';
+  $('#ed-target-protection').value = c.target_protection || '';
   $('#ed-serial').value = c.serial_number || '';
   $('#ed-qty').value = c.qty || 1;
   $('#ed-condition').value = c.condition || 'NM-MT';
@@ -894,13 +1376,39 @@ function populateAndShowEdit(c) {
   $('#ed-rookie').checked = Boolean(c.is_rookie);
   $('#ed-auto').checked = Boolean(c.is_auto);
   $('#ed-mem').checked = Boolean(c.is_mem);
+  $('#ed-plate').checked = Boolean(c.is_plate);
   $('#ed-insert').checked = Boolean(c.is_insert);
   $('#ed-pc').checked = Boolean(c.is_pc);
   $('#ed-trade').checked = Boolean(c.for_trade);
+  $('#btn-ed-split').hidden = (c.qty || 1) <= 1;
+
+  renderEditPhotoPreview('front', c.photo_front);
+  renderEditPhotoPreview('back', c.photo_back);
+  $('#ed-photo-front-input').value = '';
+  $('#ed-photo-back-input').value = '';
+
   $('#edit-dialog').showModal();
 }
 
-// --- Copy Trade List (Plain Text grouped by Set) ---
+async function uploadCardPhoto(side, file) {
+  const id = Number($('#ed-id').value);
+  if (!id || !file) return;
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+  const { card } = await api(`/api/cards/${id}/photo`, {
+    method: 'POST',
+    body: { side, dataUrl }
+  });
+  renderEditPhotoPreview(side, side === 'back' ? card.photo_back : card.photo_front);
+  await refreshAll();
+  showToast(`Saved ${side} photo locally.`);
+}
+
+// --- Copy Trade List ---
 async function copyTradeList() {
   const data = await api('/api/cards?view=trade&limit=2000');
   if (!data.items.length) {
@@ -921,7 +1429,8 @@ async function copyTradeList() {
       c.is_rookie ? '[RC]' : '',
       c.is_auto ? '[AUTO]' : '',
       c.is_mem ? '[MEM]' : '',
-      c.serial_number ? `[${c.serial_number}]` : '',
+      c.is_plate ? `[${c.plate_color || ''} Plate 1/1]` : '',
+      c.serial_number && !c.is_plate ? `[${c.serial_number}]` : '',
       `x${available}`
     ].filter(Boolean);
     grouped.get(key).push('- ' + bits.join(' '));
@@ -933,13 +1442,11 @@ async function copyTradeList() {
     lines.push(...items);
     lines.push('');
   }
-
   const text = lines.join('\n').trim();
   try {
     await navigator.clipboard.writeText(text);
     showToast(`Copied trade list (${grouped.size} set${grouped.size === 1 ? '' : 's'}) to clipboard!`);
   } catch {
-    // Fallback if clipboard API blocked
     const ta = document.createElement('textarea');
     ta.value = text;
     document.body.appendChild(ta);
@@ -955,7 +1462,6 @@ function wireEvents() {
   // Intake form
   $('#intake-form').addEventListener('submit', handleIntakeSubmit);
 
-  // Instant Enter inside Card # when unambiguous dupe match exists (even with blank player!)
   $('#in-number').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !$('#in-player').value.trim() && state.exactMatch) {
       e.preventDefault();
@@ -964,17 +1470,41 @@ function wireEvents() {
     }
   });
 
-  // Live Dupe Radar triggers
   for (const id of ['#in-season', '#in-set', '#in-number', '#in-player', '#in-variant', '#in-qty']) {
-    $(id).addEventListener('input', debouncedDupeRadar);
+    $(id).addEventListener('input', () => {
+      debouncedDupeRadar();
+      updateIntakeLiveHints();
+    });
   }
 
-  // Save sticky context on change
-  for (const id of ['#in-season', '#in-set', '#in-location', '#in-condition']) {
+  for (const id of [
+    '#in-material',
+    '#in-pt',
+    '#in-protection',
+    '#in-pc',
+    '#in-plate',
+    '#in-auto',
+    '#in-mem',
+    '#in-rookie',
+    '#in-graded'
+  ]) {
+    $(id).addEventListener('change', updateIntakeLiveHints);
+  }
+
+  for (const id of ['#in-season', '#in-set', '#in-location', '#in-condition', '#in-material', '#in-pt']) {
     $(id).addEventListener('change', saveStickyIntake);
   }
 
-  // Auto-fill Team when selecting a known Player
+  // Plate 1/1 toggle reveals CMYK selector & defaults 1/1
+  $('#in-plate').addEventListener('change', (e) => {
+    $('#in-plate-color-wrap').hidden = !e.target.checked;
+    if (e.target.checked) {
+      if (!$('#in-serial').value.trim()) $('#in-serial').value = '1/1';
+      if (!$('#in-material').value) $('#in-material').value = 'Printing Plate';
+    }
+    updateIntakeLiveHints();
+  });
+
   $('#in-player').addEventListener('change', () => {
     const p = $('#in-player').value.trim().toLowerCase();
     if (p && !$('#in-team').value.trim() && state.playerTeamMap.has(p)) {
@@ -982,14 +1512,134 @@ function wireEvents() {
     }
   });
 
-  // Auto-check RC when typing Young Guns in variant
   $('#in-variant').addEventListener('input', () => {
-    if (/young\s*guns/i.test($('#in-variant').value)) {
-      $('#in-rookie').checked = true;
+    if (/young\s*guns/i.test($('#in-variant').value)) $('#in-rookie').checked = true;
+  });
+
+  // pt Gauge triggers everywhere
+  $('#btn-open-pt-gauge').addEventListener('click', () => openPtGauge('in-pt'));
+  document.addEventListener('click', (e) => {
+    const ptBtn = e.target.closest('[data-open-pt-for]');
+    if (ptBtn) openPtGauge(ptBtn.dataset.openPtFor);
+  });
+
+  $('#pt-cal-slider').addEventListener('input', (e) => setPxPerMm(e.target.value));
+  for (const presetBtn of $$('[data-screen-diag]')) {
+    presetBtn.addEventListener('click', () => {
+      const diag = Number(presetBtn.dataset.screenDiag);
+      const dpr = window.devicePixelRatio || 1;
+      const ppi = Math.hypot(1920, 1080) / diag;
+      setPxPerMm((ppi / dpr) / 25.4);
+    });
+  }
+
+  $('#pt-gauge-list').addEventListener('click', (e) => {
+    const pick = e.target.closest('[data-pick-pt]');
+    if (!pick) return;
+    const target = document.getElementById(state.ptTargetSelectId);
+    if (target) {
+      target.value = pick.dataset.pickPt;
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    $('#pt-gauge-dialog').close();
+    showToast(`Selected ${pick.dataset.pickPt}pt.`);
+  });
+
+  // Defaults & Rules Dialog
+  $('#btn-open-rules').addEventListener('click', openRulesDialog);
+  $('#btn-save-rules').addEventListener('click', saveRulesFromDialog);
+
+  $('#btn-add-zary-template').addEventListener('click', () => {
+    $('#rl-player').value = state.activePcPlayer || 'Connor Zary';
+    $('#rl-pc').checked = true;
+    $('#rl-protection').value = 'Mag-Touch';
+    $('#rl-name').value = `${$('#rl-player').value} PC → Mag-Touch`;
+    $('#rl-player').focus();
+  });
+
+  $('#add-rule-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const match = {};
+    if ($('#rl-player').value.trim()) match.player = $('#rl-player').value.trim();
+    if ($('#rl-set').value.trim()) match.set_contains = $('#rl-set').value.trim();
+    if ($('#rl-material').value) match.material = $('#rl-material').value;
+    if ($('#rl-min-pt').value) match.min_pt = Number($('#rl-min-pt').value);
+    if ($('#rl-pc').checked) match.is_pc = true;
+    if ($('#rl-plate').checked) match.is_plate = true;
+    if ($('#rl-auto').checked) match.is_auto = true;
+    if ($('#rl-mem').checked) match.is_mem = true;
+    if ($('#rl-rookie').checked) match.is_rookie = true;
+
+    const protection = $('#rl-protection').value;
+    const name = $('#rl-name').value.trim() || `${describeRuleMatch(match)} → ${protection}`;
+
+    state.draftRules.unshift({
+      id: `rule-${Date.now().toString(36)}`,
+      enabled: true,
+      name,
+      match,
+      protection
+    });
+    $('#add-rule-form').reset();
+    renderRulesList();
+  });
+
+  $('#rules-list').addEventListener('click', (e) => {
+    const up = e.target.closest('[data-rule-up]');
+    if (up) {
+      const i = Number(up.dataset.ruleUp);
+      if (i > 0) {
+        [state.draftRules[i - 1], state.draftRules[i]] = [state.draftRules[i], state.draftRules[i - 1]];
+        renderRulesList();
+      }
+      return;
+    }
+    const down = e.target.closest('[data-rule-down]');
+    if (down) {
+      const i = Number(down.dataset.ruleDown);
+      if (i < state.draftRules.length - 1) {
+        [state.draftRules[i], state.draftRules[i + 1]] = [state.draftRules[i + 1], state.draftRules[i]];
+        renderRulesList();
+      }
+      return;
+    }
+    const del = e.target.closest('[data-rule-del]');
+    if (del) {
+      state.draftRules.splice(Number(del.dataset.ruleDel), 1);
+      renderRulesList();
     }
   });
 
-  // Dupe radar click actions
+  $('#rules-list').addEventListener('change', (e) => {
+    const tog = e.target.closest('[data-rule-toggle]');
+    if (tog) {
+      state.draftRules[Number(tog.dataset.ruleToggle)].enabled = tog.checked;
+      renderRulesList();
+    }
+  });
+
+  $('#btn-rules-flag-all').addEventListener('click', async () => {
+    await saveRulesFromDialog();
+    const { updated } = await api('/api/cards/reapply-rules', {
+      method: 'POST',
+      body: { setAsTargetOnly: true }
+    });
+    await refreshAll();
+    showToast(`Flagged ${updated} card${updated === 1 ? '' : 's'} as needing an upgrade.`);
+  });
+
+  $('#btn-rules-apply-all').addEventListener('click', async () => {
+    if (!confirm('Update current protection on all cards to match your rules?')) return;
+    await saveRulesFromDialog();
+    const { updated } = await api('/api/cards/reapply-rules', {
+      method: 'POST',
+      body: { setAsTargetOnly: false }
+    });
+    await refreshAll();
+    showToast(`Updated protection on ${updated} card${updated === 1 ? '' : 's'}.`);
+  });
+
+  // Dupe radar & Recent tape
   $('#dupe-radar').addEventListener('click', async (e) => {
     const incBtn = e.target.closest('[data-radar-inc]');
     if (incBtn) {
@@ -999,17 +1649,12 @@ function wireEvents() {
       return;
     }
     const editBtn = e.target.closest('[data-radar-edit]');
-    if (editBtn) {
-      openEditDialog(Number(editBtn.dataset.radarEdit));
-    }
+    if (editBtn) openEditDialog(Number(editBtn.dataset.radarEdit));
   });
 
-  // Recent tape click
   $('#recent-tape').addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-quick-inc]');
-    if (btn) {
-      await incrementCardWithUndo(Number(btn.dataset.quickInc), 1);
-    }
+    if (btn) await incrementCardWithUndo(Number(btn.dataset.quickInc), 1);
   });
 
   // View tabs
@@ -1017,7 +1662,7 @@ function wireEvents() {
     tabBtn.addEventListener('click', () => switchTab(tabBtn.dataset.tab));
   }
 
-  // Search & Filters
+  // Filters
   $('#filter-q').addEventListener(
     'input',
     debounce((e) => {
@@ -1034,35 +1679,38 @@ function wireEvents() {
     loadCards();
   });
 
-  const bindSelect = (sel, key) => {
+  for (const [sel, key] of [
+    ['#filter-season', 'season'],
+    ['#filter-set', 'set_name'],
+    ['#filter-team', 'team'],
+    ['#filter-material', 'material'],
+    ['#filter-protection', 'protection'],
+    ['#filter-location', 'location']
+  ]) {
     $(sel).addEventListener('change', (e) => {
       state[key] = e.target.value;
       loadCards();
     });
-  };
-  bindSelect('#filter-season', 'season');
-  bindSelect('#filter-set', 'set_name');
-  bindSelect('#filter-team', 'team');
-  bindSelect('#filter-location', 'location');
+  }
 
   $('#btn-reset-filters').addEventListener('click', () => {
     state.q = '';
     state.season = '';
     state.set_name = '';
     state.team = '';
+    state.material = '';
+    state.protection = '';
     state.location = '';
     state.viewFilter = 'all';
-    $('#filter-q').value = '';
-    $('#filter-season').value = '';
-    $('#filter-set').value = '';
-    $('#filter-team').value = '';
-    $('#filter-location').value = '';
+    for (const id of ['#filter-q', '#filter-season', '#filter-set', '#filter-team', '#filter-material', '#filter-protection', '#filter-location']) {
+      $(id).value = '';
+    }
     for (const p of $$('.filter-pill')) p.classList.toggle('is-active', p.dataset.view === 'all');
     if (state.activeTab === 'dupes') switchTab('inventory');
     else loadCards();
   });
 
-  // Table row interactions (delegated)
+  // Table row actions
   $('#cards-tbody').addEventListener('click', async (e) => {
     const deltaBtn = e.target.closest('[data-qty-delta]');
     if (deltaBtn && !deltaBtn.disabled) {
@@ -1070,9 +1718,7 @@ function wireEvents() {
       return;
     }
     const editBtn = e.target.closest('[data-edit-id]');
-    if (editBtn) {
-      openEditDialog(Number(editBtn.dataset.editId));
-    }
+    if (editBtn) openEditDialog(Number(editBtn.dataset.editId));
   });
 
   $('#cards-tbody').addEventListener('change', (e) => {
@@ -1095,7 +1741,7 @@ function wireEvents() {
     updateBulkBar();
   });
 
-  // Bulk bar actions
+  // Bulk bar & Edit Visible Lines
   $('#btn-bulk-clear').addEventListener('click', () => {
     state.selectedIds.clear();
     for (const cb of $$('.row-select')) cb.checked = false;
@@ -1103,29 +1749,29 @@ function wireEvents() {
     updateBulkBar();
   });
 
-  $('#btn-bulk-move').addEventListener('click', async () => {
-    const loc = $('#bulk-location-input').value.trim();
-    if (!loc) {
-      $('#bulk-location-input').focus();
-      return;
-    }
+  $('#btn-open-bulk-edit').addEventListener('click', () => {
+    const selected = [...state.selectedIds].map((id) => state.cardsById.get(id)).filter(Boolean);
+    openBulkEditDialog(selected, null, 'batch');
+  });
+
+  $('#btn-edit-visible-lines').addEventListener('click', () => {
+    openBulkEditDialog(state.cards.slice(0, 150), `Edit Visible Lines (${Math.min(state.cards.length, 150)})`, 'lines');
+  });
+
+  $('#btn-bulk-reapply').addEventListener('click', async () => {
     const ids = [...state.selectedIds];
-    const { updated } = await api('/api/cards/bulk-update', {
+    const { updated } = await api('/api/cards/reapply-rules', {
       method: 'POST',
-      body: { ids, patch: { location: loc } }
+      body: { ids, setAsTargetOnly: false }
     });
     state.selectedIds.clear();
-    $('#bulk-location-input').value = '';
     await refreshAll();
-    showToast(`Moved ${updated} card${updated === 1 ? '' : 's'} to "${loc}".`);
+    showToast(`Applied protection rules to ${updated} card${updated === 1 ? '' : 's'}.`);
   });
 
   $('#btn-bulk-pc').addEventListener('click', async () => {
     const ids = [...state.selectedIds];
-    const { updated } = await api('/api/cards/bulk-update', {
-      method: 'POST',
-      body: { ids, patch: { is_pc: 1 } }
-    });
+    const { updated } = await api('/api/cards/bulk-update', { method: 'POST', body: { ids, patch: { is_pc: 1 } } });
     state.selectedIds.clear();
     await refreshAll();
     showToast(`Marked ${updated} card${updated === 1 ? '' : 's'} as PC.`);
@@ -1133,10 +1779,7 @@ function wireEvents() {
 
   $('#btn-bulk-trade').addEventListener('click', async () => {
     const ids = [...state.selectedIds];
-    const { updated } = await api('/api/cards/bulk-update', {
-      method: 'POST',
-      body: { ids, patch: { for_trade: 1 } }
-    });
+    const { updated } = await api('/api/cards/bulk-update', { method: 'POST', body: { ids, patch: { for_trade: 1 } } });
     state.selectedIds.clear();
     await refreshAll();
     showToast(`Marked ${updated} card${updated === 1 ? '' : 's'} as For Trade.`);
@@ -1146,16 +1789,71 @@ function wireEvents() {
     const ids = [...state.selectedIds];
     if (!ids.length) return;
     if (!confirm(`Delete ${ids.length} selected card${ids.length === 1 ? '' : 's'}?`)) return;
-    const { deleted } = await api('/api/cards/bulk-delete', {
-      method: 'POST',
-      body: { ids }
-    });
+    const { deleted } = await api('/api/cards/bulk-delete', { method: 'POST', body: { ids } });
     state.selectedIds.clear();
     await refreshAll();
     showToast(`Deleted ${deleted} card${deleted === 1 ? '' : 's'}.`);
   });
 
-  // Edit form save & delete
+  // Bulk Edit Dialog mode tabs & submit
+  for (const btn of $$('[data-bulk-mode]')) {
+    btn.addEventListener('click', () => setBulkEditMode(btn.dataset.bulkMode));
+  }
+
+  $('#bulk-batch-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ids = state.bulkEditCards.map((c) => c.id);
+    const patch = {};
+    if ($('#be-material').value) patch.material = $('#be-material').value;
+    if ($('#be-pt').value) patch.thickness_pt = Number($('#be-pt').value);
+    if ($('#be-protection').value) patch.protection = $('#be-protection').value;
+    if ($('#be-target-protection').value !== '__unchanged__') {
+      patch.target_protection = $('#be-target-protection').value;
+    }
+    if ($('#be-location').value.trim()) patch.location = $('#be-location').value.trim();
+    if ($('#be-condition').value) patch.condition = $('#be-condition').value;
+    if ($('#be-pc').value !== '') patch.is_pc = Number($('#be-pc').value);
+    if ($('#be-trade').value !== '') patch.for_trade = Number($('#be-trade').value);
+    if ($('#be-plate').value !== '') patch.is_plate = Number($('#be-plate').value);
+    if ($('#be-reapply-rules').checked) patch.apply_auto_rules = true;
+
+    if (!Object.keys(patch).length) {
+      showToast('Pick at least one field to update.');
+      return;
+    }
+    const { updated } = await api('/api/cards/bulk-update', { method: 'POST', body: { ids, patch } });
+    state.selectedIds.clear();
+    $('#bulk-edit-dialog').close();
+    await refreshAll();
+    showToast(`Bulk updated ${updated} card${updated === 1 ? '' : 's'}.`);
+  });
+
+  $('#btn-save-bulk-lines').addEventListener('click', async () => {
+    const edits = [];
+    for (const tr of $$('#bulk-lines-tbody tr')) {
+      const id = Number(tr.dataset.lineId);
+      const getVal = (f) => tr.querySelector(`[data-field="${f}"]`).value;
+      edits.push({
+        id,
+        card_number: getVal('card_number').trim(),
+        player: getVal('player').trim(),
+        variant: getVal('variant').trim() || 'Base',
+        material: getVal('material'),
+        thickness_pt: Number(getVal('thickness_pt')) || 35,
+        protection: getVal('protection'),
+        target_protection: getVal('target_protection'),
+        location: getVal('location').trim(),
+        qty: Math.max(1, Number.parseInt(getVal('qty'), 10) || 1)
+      });
+    }
+    const { updated } = await api('/api/cards/bulk-lines', { method: 'POST', body: { edits } });
+    state.selectedIds.clear();
+    $('#bulk-edit-dialog').close();
+    await refreshAll();
+    showToast(`Saved ${updated} line${updated === 1 ? '' : 's'}.`);
+  });
+
+  // Single Card Edit form
   $('#edit-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const id = Number($('#ed-id').value);
@@ -1165,7 +1863,13 @@ function wireEvents() {
       card_number: $('#ed-number').value.trim(),
       player: $('#ed-player').value.trim(),
       team: $('#ed-team').value.trim(),
+      card_format: $('#ed-format').value,
       variant: $('#ed-variant').value.trim() || 'Base',
+      material: $('#ed-material').value,
+      thickness_pt: Number($('#ed-pt').value) || 35,
+      plate_color: $('#ed-plate').checked ? $('#ed-plate-color').value : '',
+      protection: $('#ed-protection').value,
+      target_protection: $('#ed-target-protection').value,
       serial_number: $('#ed-serial').value.trim(),
       qty: Number.parseInt($('#ed-qty').value, 10) || 1,
       condition: $('#ed-condition').value,
@@ -1176,6 +1880,7 @@ function wireEvents() {
       is_rookie: $('#ed-rookie').checked ? 1 : 0,
       is_auto: $('#ed-auto').checked ? 1 : 0,
       is_mem: $('#ed-mem').checked ? 1 : 0,
+      is_plate: $('#ed-plate').checked ? 1 : 0,
       is_insert: $('#ed-insert').checked ? 1 : 0,
       is_pc: $('#ed-pc').checked ? 1 : 0,
       for_trade: $('#ed-trade').checked ? 1 : 0
@@ -1200,16 +1905,53 @@ function wireEvents() {
     });
   });
 
+  $('#btn-ed-split').addEventListener('click', async () => {
+    const id = Number($('#ed-id').value);
+    try {
+      const { split } = await api(`/api/cards/${id}/split`, { method: 'POST', body: {} });
+      await refreshAll();
+      populateAndShowEdit(split);
+      showToast('Split 1 copy into its own row — customize its sleeve/box and Save!');
+    } catch (err) {
+      showToast(`Split failed: ${err.message}`);
+    }
+  });
+
+  // Photo uploads
+  $('#ed-photo-front-input').addEventListener('change', (e) => uploadCardPhoto('front', e.target.files?.[0]));
+  $('#ed-photo-back-input').addEventListener('change', (e) => uploadCardPhoto('back', e.target.files?.[0]));
+  $('#btn-clear-front').addEventListener('click', async () => {
+    const id = Number($('#ed-id').value);
+    await api(`/api/cards/${id}/photo`, { method: 'POST', body: { side: 'front', clear: true } });
+    renderEditPhotoPreview('front', '');
+    await refreshAll();
+  });
+  $('#btn-clear-back').addEventListener('click', async () => {
+    const id = Number($('#ed-id').value);
+    await api(`/api/cards/${id}/photo`, { method: 'POST', body: { side: 'back', clear: true } });
+    renderEditPhotoPreview('back', '');
+    await refreshAll();
+  });
+
   // Dupes copy trade list
   $('#btn-copy-trade-list').addEventListener('click', copyTradeList);
 
-  // Sets checklist interactions
+  // Sets checklist & Bulk Edit Set
   $('#sets-show-gaps').addEventListener('change', (e) => {
     state.showSetGaps = e.target.checked;
     loadSetsView();
   });
 
   $('#sets-grid').addEventListener('click', async (e) => {
+    const bulkSetBtn = e.target.closest('[data-bulk-edit-set-name]');
+    if (bulkSetBtn) {
+      const season = bulkSetBtn.dataset.bulkEditSetSeason || '';
+      const set_name = bulkSetBtn.dataset.bulkEditSetName || '';
+      const params = new URLSearchParams({ season, set_name, limit: '500' });
+      const { items } = await api(`/api/cards?${params.toString()}`);
+      openBulkEditDialog(items, `Bulk Edit Set: ${[season, set_name].filter(Boolean).join(' ')} (${items.length})`, 'batch');
+      return;
+    }
     const incTile = e.target.closest('[data-tile-inc]');
     if (incTile) {
       await incrementCardWithUndo(Number(incTile.dataset.tileInc), 1);
@@ -1224,6 +1966,7 @@ function wireEvents() {
       $('#in-player').focus();
       $('#in-player').scrollIntoView({ behavior: 'smooth', block: 'center' });
       debouncedDupeRadar();
+      updateIntakeLiveHints();
       return;
     }
     const useSetBtn = e.target.closest('[data-use-set-name]');
@@ -1231,6 +1974,7 @@ function wireEvents() {
       $('#in-season').value = useSetBtn.dataset.useSetSeason || '';
       $('#in-set').value = useSetBtn.dataset.useSetName || '';
       saveStickyIntake();
+      updateIntakeLiveHints();
       $('#in-number').focus();
       $('#in-number').scrollIntoView({ behavior: 'smooth', block: 'center' });
       showToast(`Quick Entry locked to ${useSetBtn.dataset.useSetSeason} ${useSetBtn.dataset.useSetName}`);
@@ -1244,6 +1988,76 @@ function wireEvents() {
       $('#filter-set').value = state.set_name;
       switchTab('inventory');
     }
+  });
+
+  // PC & Supplies interactions
+  $('#pc-pin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const player = $('#pc-pin-input').value.trim();
+    if (!player) return;
+    const pinned = [...new Set([...(state.settings.pinned_pcs || []), player])];
+    const { settings } = await api('/api/settings', { method: 'PUT', body: { pinned_pcs: pinned } });
+    state.settings = settings;
+    state.activePcPlayer = player;
+    $('#pc-pin-input').value = '';
+    await loadPcAndSuppliesView();
+    showToast(`Pinned ${player} to Player PCs.`);
+  });
+
+  $('#pc-pinned-bar').addEventListener('click', async (e) => {
+    const unpin = e.target.closest('[data-unpin-pc]');
+    if (unpin) {
+      const target = unpin.dataset.unpinPc;
+      const pinned = (state.settings.pinned_pcs || []).filter((p) => p !== target);
+      const { settings } = await api('/api/settings', { method: 'PUT', body: { pinned_pcs: pinned } });
+      state.settings = settings;
+      if (state.activePcPlayer === target) state.activePcPlayer = pinned[0] || '';
+      await loadPcAndSuppliesView();
+      return;
+    }
+    const sel = e.target.closest('[data-select-pc]');
+    if (sel) {
+      state.activePcPlayer = sel.dataset.selectPc;
+      await loadPcAndSuppliesView();
+    }
+  });
+
+  $('#pc-detail-body').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-pc-edit]');
+    if (btn) openEditDialog(Number(btn.dataset.pcEdit));
+  });
+
+  $('#btn-flag-rule-mismatches').addEventListener('click', async () => {
+    const { updated } = await api('/api/cards/reapply-rules', {
+      method: 'POST',
+      body: { setAsTargetOnly: true }
+    });
+    await refreshAll();
+    showToast(`Checked rules: ${updated} card${updated === 1 ? '' : 's'} updated on Shopping List.`);
+  });
+
+  $('#supplies-body').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-mark-upgraded]');
+    if (!btn) return;
+    const id = Number(btn.dataset.markUpgraded);
+    const newProt = btn.dataset.newProt;
+    await api(`/api/cards/${id}`, {
+      method: 'PATCH',
+      body: { protection: newProt, target_protection: '' }
+    });
+    await refreshAll();
+    showToast(`Upgraded card to ${newProt}!`);
+  });
+
+  $('#supplies-body').addEventListener('change', async (e) => {
+    const input = e.target.closest('[data-supply-key]');
+    if (!input) return;
+    const key = input.dataset.supplyKey;
+    const qty = Math.max(0, Number.parseInt(input.value, 10) || 0);
+    const supplies = { ...(state.settings.supplies || {}), [key]: qty };
+    const { settings } = await api('/api/settings', { method: 'PUT', body: { supplies } });
+    state.settings = settings;
+    await renderSuppliesList();
   });
 
   // Bulk Paste dialog
@@ -1270,15 +2084,21 @@ function wireEvents() {
     const box = $('#bk-preview');
     box.hidden = false;
     if (!items.length) {
-      box.innerHTML = '<p class="muted">No cards detected. Try lines like: <code>201 Connor Bedard CHI YG x2</code></p>';
+      box.innerHTML = '<p class="muted">No cards detected. Try: <code>462 Connor Zary CGY Cyan Plate 1/1 PC</code></p>';
       return;
     }
     box.innerHTML = items
       .map((it) => {
         const badge = it.will_merge
           ? `<span class="badge badge-dupe">DUPE +${it.qty} (${it.existing_qty} → ${it.existing_qty + it.qty})</span>`
-          : `<span class="badge badge-pc">NEW ×${it.qty}</span>`;
-        const desc = [it.card_number ? `#${it.card_number}` : '', it.player, it.team, it.variant !== 'Base' ? `(${it.variant})` : '']
+          : `<span class="badge badge-pc">NEW ×${it.qty} · ${it.thickness_pt}pt · ${escapeHtml(it.protection)}</span>`;
+        const desc = [
+          it.card_number ? `#${it.card_number}` : '',
+          it.player,
+          it.team,
+          it.card_format !== 'Single' ? `[${it.card_format}]` : '',
+          it.variant !== 'Base' ? `(${it.variant})` : ''
+        ]
           .filter(Boolean)
           .join(' ');
         return `<div class="bulk-preview-item"><span>${escapeHtml(desc)}</span>${badge}</div>`;
@@ -1306,7 +2126,7 @@ function wireEvents() {
     showToast(`Imported: ${res.created} new, ${res.incremented} dupes merged.`);
   });
 
-  // Tools & Backup dialog
+  // Tools & Backup
   $('#btn-open-tools').addEventListener('click', () => $('#tools-dialog').showModal());
 
   $('#btn-run-file-import').addEventListener('click', async () => {
@@ -1319,8 +2139,7 @@ function wireEvents() {
     try {
       let res;
       if (file.name.toLowerCase().endsWith('.json')) {
-        const parsed = JSON.parse(text);
-        res = await api('/api/import/json', { method: 'POST', body: parsed });
+        res = await api('/api/import/json', { method: 'POST', body: JSON.parse(text) });
       } else {
         res = await api('/api/import/csv', { method: 'POST', body: { csv: text, mergeDupes: true } });
       }
@@ -1343,7 +2162,7 @@ function wireEvents() {
   $('#btn-load-sample').addEventListener('click', loadSample);
   $('#btn-tools-sample').addEventListener('click', loadSample);
 
-  // Global keyboard shortcuts (when not typing in an input)
+  // Global keyboard shortcuts
   document.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) {
@@ -1351,7 +2170,7 @@ function wireEvents() {
     }
     if (e.key === '/') {
       e.preventDefault();
-      if (state.activeTab === 'sets') switchTab('inventory');
+      if (state.activeTab === 'sets' || state.activeTab === 'pc') switchTab('inventory');
       $('#filter-q').focus();
     } else if (e.key === 'n' || e.key === 'N') {
       e.preventDefault();
@@ -1363,7 +2182,7 @@ function wireEvents() {
 
 // --- Boot ---
 async function init() {
-  initStaticDatalists();
+  initStaticInputs();
   setupDialogs();
   setupThemeControl();
   setupSortableTable();

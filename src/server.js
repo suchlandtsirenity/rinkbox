@@ -1,5 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCardStore, buildFingerprint, sanitizeCardInput } from './db.js';
@@ -9,6 +10,7 @@ import { SAMPLE_CARDS } from './sample-data.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
 const DEFAULT_DB_PATH = path.resolve(__dirname, '../data/rinkbox.db');
+const DEFAULT_PHOTOS_DIR = path.resolve(__dirname, '../data/photos');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -16,7 +18,11 @@ const MIME_TYPES = {
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon'
+  '.ico': 'image/x-icon',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp'
 };
 
 function sendJson(res, status, data) {
@@ -32,7 +38,7 @@ function sendError(res, status, message) {
   sendJson(res, status, { error: message });
 }
 
-async function readBody(req, maxBytes = 8 * 1024 * 1024) {
+async function readBody(req, maxBytes = 12 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -60,10 +66,9 @@ async function readJson(req) {
   }
 }
 
-function serveStatic(req, res, pathname) {
-  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const resolved = path.resolve(PUBLIC_DIR, rel);
-  if (!resolved.startsWith(PUBLIC_DIR + path.sep) && resolved !== PUBLIC_DIR) {
+function serveFileFromDir(res, rootDir, relPath) {
+  const resolved = path.resolve(rootDir, relPath);
+  if (!resolved.startsWith(rootDir + path.sep) && resolved !== rootDir) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
@@ -83,7 +88,23 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-export function createAppServer({ dbPath = DEFAULT_DB_PATH } = {}) {
+function saveBase64Photo(photosDir, cardId, side, dataUrl) {
+  const match = String(dataUrl || '').match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) {
+    throw Object.assign(new Error('Invalid image format. Use PNG, JPEG, or WebP.'), { status: 400 });
+  }
+  const ext = match[1] === 'image/png' ? '.png' : match[1] === 'image/webp' ? '.webp' : '.jpg';
+  const buf = Buffer.from(match[2], 'base64');
+  if (buf.length > 6 * 1024 * 1024) {
+    throw Object.assign(new Error('Image exceeds 6MB limit.'), { status: 413 });
+  }
+  fs.mkdirSync(photosDir, { recursive: true });
+  const filename = `card-${cardId}-${side}-${Date.now().toString(36)}${ext}`;
+  fs.writeFileSync(path.join(photosDir, filename), buf);
+  return filename;
+}
+
+export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_PHOTOS_DIR } = {}) {
   const store = createCardStore(dbPath);
 
   const server = http.createServer(async (req, res) => {
@@ -101,8 +122,28 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH } = {}) {
         return sendJson(res, 200, store.getSummary());
       }
 
+      if (pathname === '/api/settings') {
+        if (method === 'GET') {
+          return sendJson(res, 200, { settings: store.getSettings() });
+        }
+        if (method === 'PUT' || method === 'PATCH') {
+          const body = await readJson(req);
+          const settings = store.updateSettings(body.settings || body);
+          return sendJson(res, 200, { settings });
+        }
+      }
+
       if (pathname === '/api/sets' && method === 'GET') {
         return sendJson(res, 200, { sets: store.getSetsOverview() });
+      }
+
+      if (pathname === '/api/pc' && method === 'GET') {
+        const player = searchParams.get('player') || '';
+        return sendJson(res, 200, store.getPlayerPc(player));
+      }
+
+      if (pathname === '/api/supplies-needed' && method === 'GET') {
+        return sendJson(res, 200, store.getNeedsSupplies());
       }
 
       if (pathname === '/api/matches' && method === 'GET') {
@@ -124,6 +165,9 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH } = {}) {
           set_name: searchParams.get('set_name') || '',
           team: searchParams.get('team') || '',
           location: searchParams.get('location') || '',
+          material: searchParams.get('material') || '',
+          thickness_pt: searchParams.get('thickness_pt') || '',
+          protection: searchParams.get('protection') || '',
           sort: searchParams.get('sort') || 'updated',
           dir: searchParams.get('dir') || 'desc',
           limit: searchParams.get('limit') || '500',
@@ -151,13 +195,28 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH } = {}) {
         return sendJson(res, 200, { updated });
       }
 
+      if (pathname === '/api/cards/bulk-lines' && method === 'POST') {
+        const body = await readJson(req);
+        const updated = store.bulkEditLines(body.edits || []);
+        return sendJson(res, 200, { updated });
+      }
+
+      if (pathname === '/api/cards/reapply-rules' && method === 'POST') {
+        const body = await readJson(req);
+        const updated = store.reapplyProtectionRules({
+          ids: body.ids || null,
+          setAsTargetOnly: Boolean(body.setAsTargetOnly)
+        });
+        return sendJson(res, 200, { updated });
+      }
+
       if (pathname === '/api/cards/bulk-delete' && method === 'POST') {
         const body = await readJson(req);
         const deleted = store.bulkDelete(body.ids);
         return sendJson(res, 200, { deleted });
       }
 
-      // Single card routes: /api/cards/:id and /api/cards/:id/qty
+      // Single card sub-routes
       const qtyMatch = pathname.match(/^\/api\/cards\/(\d+)\/qty$/);
       if (qtyMatch && method === 'POST') {
         const id = Number(qtyMatch[1]);
@@ -169,6 +228,34 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH } = {}) {
         const result = store.adjustQty(id, delta, { allowDelete: Boolean(body.allowDelete) });
         if (!result) return sendError(res, 404, 'Card not found.');
         return sendJson(res, 200, result);
+      }
+
+      const splitMatch = pathname.match(/^\/api\/cards\/(\d+)\/split$/);
+      if (splitMatch && method === 'POST') {
+        const id = Number(splitMatch[1]);
+        const body = await readJson(req);
+        const result = store.splitCardCopy(id, body.overrides || body || {});
+        if (!result) return sendError(res, 404, 'Card not found.');
+        return sendJson(res, 201, result);
+      }
+
+      const photoMatch = pathname.match(/^\/api\/cards\/(\d+)\/photo$/);
+      if (photoMatch && method === 'POST') {
+        const id = Number(photoMatch[1]);
+        const card = store.getCard(id);
+        if (!card) return sendError(res, 404, 'Card not found.');
+        const body = await readJson(req);
+        const side = body.side === 'back' ? 'back' : 'front';
+        if (body.clear) {
+          const updated = store.updateCard(id, side === 'back' ? { photo_back: '' } : { photo_front: '' });
+          return sendJson(res, 200, { card: updated });
+        }
+        const filename = saveBase64Photo(photosDir, id, side, body.dataUrl);
+        const updated = store.updateCard(
+          id,
+          side === 'back' ? { photo_back: filename } : { photo_front: filename }
+        );
+        return sendJson(res, 200, { card: updated, filename });
       }
 
       const cardMatch = pathname.match(/^\/api\/cards\/(\d+)$/);
@@ -195,13 +282,16 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH } = {}) {
       // Bulk paste preview & import
       if (pathname === '/api/parse-lines' && method === 'POST') {
         const body = await readJson(req);
+        const settings = store.getSettings();
         const parsed = parseQuickLines(body.text || '', body.defaults || {});
         const preview = parsed.map((item) => {
-          const clean = sanitizeCardInput(item);
+          const clean = sanitizeCardInput(item, settings, { isUpdate: false });
           const fp = buildFingerprint(clean);
-          const existing = store.db.prepare('SELECT id, qty, player, card_number, variant FROM cards WHERE fingerprint = ? LIMIT 1').get(fp);
+          const existing = store.db
+            .prepare('SELECT id, qty, player, card_number, variant FROM cards WHERE fingerprint = ? LIMIT 1')
+            .get(fp);
           return {
-            ...item,
+            ...clean,
             will_merge: Boolean(existing),
             existing_qty: existing ? existing.qty : 0
           };
@@ -225,6 +315,9 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH } = {}) {
 
       if (pathname === '/api/import/json' && method === 'POST') {
         const body = await readJson(req);
+        if (body.settings && typeof body.settings === 'object') {
+          store.updateSettings(body.settings);
+        }
         const rows = Array.isArray(body.cards) ? body.cards : Array.isArray(body) ? body : [];
         const result = store.importCards(rows, { mergeDupes: body.mergeDupes !== false });
         return sendJson(res, 200, result);
@@ -254,8 +347,10 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH } = {}) {
         const payload = JSON.stringify(
           {
             app: 'RinkBox',
+            version: 2,
             exported_at: new Date().toISOString(),
             count: all.length,
+            settings: store.getSettings(),
             cards: all
           },
           null,
@@ -274,13 +369,20 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH } = {}) {
         return sendError(res, 404, 'API endpoint not found.');
       }
 
+      if (pathname.startsWith('/photos/') && (method === 'GET' || method === 'HEAD')) {
+        const filename = path.basename(pathname.slice('/photos/'.length));
+        serveFileFromDir(res, photosDir, filename);
+        return;
+      }
+
       if (method !== 'GET' && method !== 'HEAD') {
         res.writeHead(405);
         res.end('Method not allowed');
         return;
       }
 
-      serveStatic(req, res, pathname);
+      const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+      serveFileFromDir(res, PUBLIC_DIR, rel);
     } catch (err) {
       const status = err.status || 400;
       sendError(res, status, err.message || 'Internal error');
@@ -294,7 +396,19 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH } = {}) {
   return { server, store };
 }
 
-// Direct CLI entry point
+function getLanAddresses() {
+  const ifaces = os.networkInterfaces();
+  const addrs = [];
+  for (const list of Object.values(ifaces)) {
+    for (const info of list || []) {
+      if (info.family === 'IPv4' && !info.internal) {
+        addrs.push(info.address);
+      }
+    }
+  }
+  return addrs;
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const port = Number.parseInt(process.env.PORT || '3480', 10);
@@ -302,6 +416,11 @@ if (isMain) {
   const dbPath = process.env.RINKBOX_DB || DEFAULT_DB_PATH;
   const { server } = createAppServer({ dbPath });
   server.listen(port, host, () => {
-    console.log(`RinkBox running at http://${host}:${port} (DB: ${dbPath})`);
+    console.log(`RinkBox running at http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port} (DB: ${dbPath})`);
+    if (host === '0.0.0.0') {
+      for (const ip of getLanAddresses()) {
+        console.log(`  Phone / LAN access: http://${ip}:${port}`);
+      }
+    }
   });
 }

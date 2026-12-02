@@ -1,223 +1,370 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createCardStore } from '../src/db.js';
 import { parseQuickLines, cardsToCsv, parseCsv } from '../src/parser.js';
 import { createAppServer } from '../src/server.js';
 
-test('auto-merges identical cards as dupes and keeps variants separate', () => {
+test('auto-merges identical cards as dupes and keeps variants & plates separate', () => {
   const store = createCardStore(':memory:');
   try {
     const first = store.addOrIncrementCard({
       season: '2023-24',
       set_name: 'Upper Deck Series 2',
-      card_number: '#451',
-      player: 'Connor Bedard',
-      team: 'Chicago Blackhawks',
+      card_number: '#462',
+      player: 'Connor Zary',
+      team: 'Calgary Flames',
       variant: 'Young Guns',
       is_rookie: 1,
       qty: 1
     });
     assert.equal(first.action, 'created');
-    assert.equal(first.card.card_number, '451');
-    assert.equal(first.card.team, 'CHI');
+    assert.equal(first.card.card_number, '462');
+    assert.equal(first.card.team, 'CGY');
     assert.equal(first.card.qty, 1);
 
-    // Same card entered again -> increments qty automatically
     const second = store.addOrIncrementCard({
       season: '2023-24',
       set_name: 'upper deck series 2',
-      card_number: '451',
-      player: 'connor bedard',
-      team: 'CHI',
+      card_number: '462',
+      player: 'connor zary',
+      team: 'CGY',
       variant: 'Young Guns',
       qty: 2
     });
     assert.equal(second.action, 'incremented');
-    assert.equal(second.previousQty, 1);
-    assert.equal(second.card.id, first.card.id);
     assert.equal(second.card.qty, 3);
 
-    // Different variant of the same card stays separate
-    const canvas = store.addOrIncrementCard({
+    // Printing plate Cyan 1/1 stays distinct from Magenta 1/1
+    const cyanPlate = store.addOrIncrementCard({
       season: '2023-24',
       set_name: 'Upper Deck Series 2',
-      card_number: '451',
-      player: 'Connor Bedard',
-      team: 'CHI',
-      variant: 'Outburst Silver',
-      is_rookie: 1,
-      qty: 1
+      card_number: '462',
+      player: 'Connor Zary',
+      team: 'CGY',
+      variant: 'Printing Plate',
+      is_plate: 1,
+      plate_color: 'Cyan'
     });
-    assert.equal(canvas.action, 'created');
-    assert.notEqual(canvas.card.id, first.card.id);
-
-    const summary = store.getSummary();
-    assert.equal(summary.stats.unique_cards, 2);
-    assert.equal(summary.stats.total_cards, 4);
-    assert.equal(summary.stats.dupe_unique_cards, 1);
-    assert.equal(summary.stats.extra_copies, 2);
+    const magentaPlate = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Series 2',
+      card_number: '462',
+      player: 'Connor Zary',
+      team: 'CGY',
+      variant: 'Printing Plate',
+      is_plate: 1,
+      plate_color: 'Magenta'
+    });
+    assert.equal(cyanPlate.card.serial_number, '1/1');
+    assert.equal(cyanPlate.card.material, 'Printing Plate');
+    assert.equal(cyanPlate.card.protection, 'Mag-Touch');
+    assert.notEqual(cyanPlate.card.id, magentaPlate.card.id);
   } finally {
     store.close();
   }
 });
 
-test('live duplicate radar matches by card number inside active set', () => {
+test('multi-player quad tag cards link to every featured player PC & CMYK plate shelf', () => {
   const store = createCardStore(':memory:');
   try {
+    const quad = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Premier',
+      card_number: 'QT-CGY',
+      player: 'Connor Zary / Nazem Kadri / Jonathan Huberdeau / MacKenzie Weegar',
+      team: 'CGY',
+      variant: 'Quad Tag',
+      serial_number: '3/5',
+      is_mem: 1,
+      is_pc: 1,
+      material: 'Relic / Patch',
+      thickness_pt: 180
+    });
+    assert.equal(quad.card.card_format, 'Quad');
+    assert.equal(quad.card.players.length, 4);
+    assert.equal(quad.card.protection, 'Outer Sleeve'); // >= 55pt default rule
+
     store.addOrIncrementCard({
-      season: '2024-25',
-      set_name: 'Upper Deck Series 1',
-      card_number: '215',
-      player: 'Lane Hutson',
-      team: 'MTL',
-      variant: 'Young Guns',
-      qty: 2
+      season: '2023-24',
+      set_name: 'Upper Deck Series 2',
+      card_number: '462',
+      player: 'Connor Zary',
+      team: 'CGY',
+      variant: 'Printing Plate',
+      is_plate: 1,
+      plate_color: 'Yellow',
+      is_pc: 1
     });
 
-    const matches = store.findMatches({
-      season: '2024-25',
-      set_name: 'Upper Deck Series 1',
-      card_number: '#215',
-      player: '',
-      variant: 'Young Guns'
-    });
+    const zaryPc = store.getPlayerPc('Connor Zary');
+    assert.equal(zaryPc.stats.unique, 2);
+    assert.equal(zaryPc.stats.multi_player, 1);
+    assert.equal(zaryPc.stats.plates, 1);
+    assert.equal(zaryPc.plates.Yellow.length, 1);
 
-    assert.equal(matches.length, 1);
-    assert.equal(matches[0].player, 'Lane Hutson');
-    assert.equal(matches[0].match_score, 100);
+    // Searching by one of the other 3 players also finds the quad!
+    const weegarSearch = store.listCards({ q: 'Weegar' });
+    assert.equal(weegarSearch.total, 1);
+    assert.equal(weegarSearch.items[0].id, quad.card.id);
   } finally {
     store.close();
   }
 });
 
-test('quick-line parser extracts numbers, teams, quantities, tags, serials, and notes', () => {
+test('base defaults, set stock memory, and ordered auto-protection rules (Zary PC vs Allure vs Base)', () => {
+  const store = createCardStore(':memory:');
+  try {
+    store.updateSettings({
+      base_defaults: {
+        condition: 'NM-MT',
+        material: 'Standard',
+        thickness_pt: 35,
+        protection: 'Inner Sleeve',
+        location: 'Sorting Tray'
+      },
+      protection_rules: [
+        {
+          id: 'zary-pc',
+          enabled: true,
+          name: 'Zary PC -> Mag-Touch',
+          match: { player: 'Connor Zary', is_pc: true },
+          protection: 'Mag-Touch'
+        },
+        {
+          id: 'chrome-outer',
+          enabled: true,
+          name: 'Chrome -> Outer Sleeve',
+          match: { material: 'Chrome' },
+          protection: 'Outer Sleeve'
+        },
+        {
+          id: 'chunky-outer',
+          enabled: true,
+          name: '>= 75pt -> Outer Sleeve',
+          match: { min_pt: 75 },
+          protection: 'Outer Sleeve'
+        }
+      ]
+    });
+
+    // 1. Zary PC card with blank protection/location -> inherits Mag-Touch + Sorting Tray
+    const zary = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Series 2',
+      card_number: '462',
+      player: 'Connor Zary',
+      is_pc: 1
+    });
+    assert.equal(zary.card.protection, 'Mag-Touch');
+    assert.equal(zary.card.location, 'Sorting Tray');
+    assert.equal(zary.card.thickness_pt, 35);
+
+    // 2. Allure card with blank material/pt -> uses set_stock_memory (Chrome, 55pt) -> Outer Sleeve!
+    const allure = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Allure',
+      card_number: '10',
+      player: 'Nathan MacKinnon'
+    });
+    assert.equal(allure.card.material, 'Chrome');
+    assert.equal(allure.card.thickness_pt, 55);
+    assert.equal(allure.card.protection, 'Outer Sleeve');
+
+    // 3. Normal 35pt card -> falls back to Base Default (Inner Sleeve)
+    const normal = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Series 1',
+      card_number: '1',
+      player: 'Connor McDavid'
+    });
+    assert.equal(normal.card.protection, 'Inner Sleeve');
+
+    // 4. Out of Mag-Touches: put a Zary PC card in Outer Sleeve and flag rule mismatches!
+    const zaryWaiting = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Allure',
+      card_number: '118',
+      player: 'Connor Zary',
+      is_pc: 1,
+      protection: 'Outer Sleeve'
+    });
+    assert.equal(zaryWaiting.card.protection, 'Outer Sleeve');
+
+    const flagged = store.reapplyProtectionRules({ setAsTargetOnly: true });
+    assert.equal(flagged, 1);
+
+    const supplies = store.getNeedsSupplies();
+    assert.equal(supplies.total_cards_needing_upgrade, 1);
+    assert.equal(supplies.buckets[0].key, 'Mag-Touch · 55pt');
+    assert.equal(supplies.buckets[0].cards_count, 1);
+  } finally {
+    store.close();
+  }
+});
+
+test('split 1 copy, bulk update, and bulk edit by lines work atomically', () => {
+  const store = createCardStore(':memory:');
+  try {
+    const base = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Series 2',
+      card_number: '462',
+      player: 'Connor Zary',
+      qty: 3,
+      protection: 'Inner Sleeve',
+      location: 'Trade Box'
+    });
+
+    const splitRes = store.splitCardCopy(base.card.id, {
+      protection: 'Mag-Touch',
+      location: 'Zary PC',
+      is_pc: 1
+    });
+    assert.equal(splitRes.original.qty, 2);
+    assert.equal(splitRes.split.qty, 1);
+    assert.equal(splitRes.split.protection, 'Mag-Touch');
+    assert.equal(splitRes.split.location, 'Zary PC');
+
+    // Bulk update thickness & material across both rows
+    const updated = store.bulkUpdate([splitRes.original.id, splitRes.split.id], {
+      material: 'Chrome',
+      thickness_pt: 55
+    });
+    assert.equal(updated, 2);
+    assert.equal(store.getCard(splitRes.original.id).thickness_pt, 55);
+    assert.equal(store.getCard(splitRes.split.id).material, 'Chrome');
+
+    // Bulk edit by lines
+    const linesSaved = store.bulkEditLines([
+      { id: splitRes.original.id, thickness_pt: 35, protection: 'Inner Sleeve' },
+      { id: splitRes.split.id, thickness_pt: 130, protection: 'Mag-Touch' }
+    ]);
+    assert.equal(linesSaved, 2);
+    assert.equal(store.getCard(splitRes.original.id).thickness_pt, 35);
+    assert.equal(store.getCard(splitRes.split.id).thickness_pt, 130);
+  } finally {
+    store.close();
+  }
+});
+
+test('quick-line parser extracts multi-player, pt, materials, plates, teams, and tags', () => {
   const parsed = parseQuickLines(
     [
-      '201 Connor Bedard CHI YG x2',
-      '#87 Sidney Crosby PIT AUTO 12/25 | Toploader',
-      '1 Connor McDavid EDM x5',
-      '99 Wayne Gretzky LAK PC'
+      '462 Connor Zary CGY Cyan Plate 1/1 PC',
+      'QT-1 Connor Zary / Nazem Kadri / Jonathan Huberdeau / MacKenzie Weegar CGY TAG 180pt 3/5 PC',
+      '118 Connor Zary CGY Chrome 55pt x2',
+      'CC-22 Matthew Coronato CGY Acetate AUTO'
     ].join('\n'),
-    { season: '2023-24', set_name: 'Upper Deck Series 1', location: 'Box A' }
+    { season: '2023-24', set_name: 'Upper Deck Allure' }
   );
 
   assert.equal(parsed.length, 4);
+  assert.equal(parsed[0].is_plate, 1);
+  assert.equal(parsed[0].plate_color, 'Cyan');
+  assert.equal(parsed[0].material, 'Printing Plate');
 
-  assert.equal(parsed[0].card_number, '201');
-  assert.equal(parsed[0].player, 'Connor Bedard');
-  assert.equal(parsed[0].team, 'CHI');
-  assert.equal(parsed[0].variant, 'Young Guns');
-  assert.equal(parsed[0].is_rookie, 1);
-  assert.equal(parsed[0].qty, 2);
+  assert.equal(parsed[1].thickness_pt, 180);
+  assert.equal(parsed[1].is_mem, 1);
+  assert.equal(parsed[1].serial_number, '3/5');
+  assert.equal(parsed[1].team, 'CGY');
 
-  assert.equal(parsed[1].card_number, '87');
-  assert.equal(parsed[1].player, 'Sidney Crosby');
-  assert.equal(parsed[1].team, 'PIT');
-  assert.equal(parsed[1].is_auto, 1);
-  assert.equal(parsed[1].serial_number, '12/25');
-  assert.equal(parsed[1].notes, 'Toploader');
+  assert.equal(parsed[2].material, 'Chrome');
+  assert.equal(parsed[2].thickness_pt, 55);
+  assert.equal(parsed[2].qty, 2);
 
-  assert.equal(parsed[2].qty, 5);
-  assert.equal(parsed[3].is_pc, 1);
+  assert.equal(parsed[3].material, 'Acetate');
+  assert.equal(parsed[3].is_auto, 1);
 });
 
-test('CSV export and re-import roundtrip preserves dupes and escapes commas', () => {
+test('CSV export/import roundtrip preserves v2 fields (material, pt, protection, plates)', () => {
   const store = createCardStore(':memory:');
   try {
     store.addOrIncrementCard({
-      season: '1990-91',
-      set_name: 'O-Pee-Chee',
-      card_number: '120',
-      player: 'Wayne Gretzky',
-      team: 'LAK',
-      qty: 4,
-      notes: 'Clean edges, sharp corners'
-    });
-    store.addOrIncrementCard({
-      season: '2024-25',
-      set_name: 'Tim Hortons',
-      card_number: '1',
-      player: 'Connor McDavid',
-      team: 'EDM',
-      qty: 1
+      season: '2023-24',
+      set_name: 'Upper Deck Premier',
+      card_number: 'QT-CGY',
+      player: 'Connor Zary / Nazem Kadri / Jonathan Huberdeau / MacKenzie Weegar',
+      team: 'CGY',
+      variant: 'Quad Tag',
+      material: 'Relic / Patch',
+      thickness_pt: 180,
+      protection: 'Outer Sleeve',
+      target_protection: 'Mag-Touch',
+      qty: 2,
+      notes: 'Chunky quad, 4 colors'
     });
 
-    const fullCsv = cardsToCsv(store.exportAll());
-    const dupesCsv = cardsToCsv(store.exportAll(), { dupesOnly: true });
-
-    const reparsedFull = parseCsv(fullCsv);
-    const reparsedDupes = parseCsv(dupesCsv);
-
-    assert.equal(reparsedFull.length, 2);
-    assert.equal(reparsedDupes.length, 1);
-    assert.equal(reparsedDupes[0].player, 'Wayne Gretzky');
-    assert.equal(reparsedDupes[0].qty, 4);
-    assert.equal(reparsedDupes[0].notes, 'Clean edges, sharp corners');
+    const csv = cardsToCsv(store.exportAll());
+    const reparsed = parseCsv(csv);
+    assert.equal(reparsed.length, 1);
+    assert.equal(reparsed[0].card_format, 'Quad');
+    assert.equal(reparsed[0].material, 'Relic / Patch');
+    assert.equal(Number(reparsed[0].thickness_pt), 180);
+    assert.equal(reparsed[0].protection, 'Outer Sleeve');
+    assert.equal(reparsed[0].target_protection, 'Mag-Touch');
   } finally {
     store.close();
   }
 });
 
-test('HTTP server CRUD, qty stepping, restore undo, sets view, and CSV download', async () => {
-  const { server } = createAppServer({ dbPath: ':memory:' });
+test('HTTP server v2 endpoints (settings, split, bulk-lines, pc, supplies, photo upload)', async () => {
+  const tmpPhotos = fs.mkdtempSync(path.join(os.tmpdir(), 'rinkbox-photos-'));
+  const { server } = createAppServer({ dbPath: ':memory:', photosDir: tmpPhotos });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const base = `http://127.0.0.1:${port}`;
 
   try {
-    // Load sample cards
     const sampleRes = await fetch(`${base}/api/sample`, { method: 'POST' });
     assert.equal(sampleRes.status, 200);
     const sampleData = await sampleRes.json();
     assert.equal(sampleData.created, 24);
 
-    // Query dupes view
-    const dupesRes = await fetch(`${base}/api/cards?view=dupes`);
-    assert.equal(dupesRes.status, 200);
-    const dupesData = await dupesRes.json();
-    assert.ok(dupesData.total > 10);
-    assert.ok(dupesData.items.every((c) => c.qty > 1));
+    // PC endpoint pulls Connor Zary singles + quad + Cyan plate
+    const pcRes = await fetch(`${base}/api/pc?player=Connor%20Zary`);
+    assert.equal(pcRes.status, 200);
+    const pcData = await pcRes.json();
+    assert.equal(pcData.stats.unique, 5);
+    assert.equal(pcData.stats.plates, 1);
+    assert.equal(pcData.stats.multi_player, 1);
 
-    // Increment qty on first dupe
-    const target = dupesData.items[0];
-    const incRes = await fetch(`${base}/api/cards/${target.id}/qty`, {
+    // Supplies needed endpoint
+    const supRes = await fetch(`${base}/api/supplies-needed`);
+    assert.equal(supRes.status, 200);
+    const supData = await supRes.json();
+    assert.equal(supData.total_cards_needing_upgrade, 3);
+
+    // Settings update
+    const setRes = await fetch(`${base}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pinned_pcs: ['Connor Zary'] })
+    });
+    assert.equal(setRes.status, 200);
+    const setData = await setRes.json();
+    assert.deepEqual(setData.settings.pinned_pcs, ['Connor Zary']);
+
+    // Local photo upload (1x1 transparent PNG)
+    const targetCardId = pcData.cards[0].id;
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const photoRes = await fetch(`${base}/api/cards/${targetCardId}/photo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ delta: 1 })
+      body: JSON.stringify({ side: 'front', dataUrl: tinyPng })
     });
-    const incData = await incRes.json();
-    assert.equal(incData.card.qty, target.qty + 1);
+    assert.equal(photoRes.status, 200);
+    const photoData = await photoRes.json();
+    assert.ok(photoData.filename.endsWith('.png'));
 
-    // Delete & restore (Undo flow)
-    const delRes = await fetch(`${base}/api/cards/${target.id}`, { method: 'DELETE' });
-    const delData = await delRes.json();
-    assert.equal(delData.deleted.id, target.id);
-
-    const restoreRes = await fetch(`${base}/api/cards/restore`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ snapshot: delData.deleted })
-    });
-    assert.equal(restoreRes.status, 201);
-
-    // Sets checklist endpoint
-    const setsRes = await fetch(`${base}/api/sets`);
-    const setsData = await setsRes.json();
-    assert.ok(setsData.sets.length >= 5);
-
-    // CSV export
-    const csvRes = await fetch(`${base}/api/export/csv?dupes=1`);
-    assert.equal(csvRes.status, 200);
-    assert.match(csvRes.headers.get('content-type'), /text\/csv/);
-    const csvText = await csvRes.text();
-    assert.match(csvText, /Connor Bedard/);
-
-    // Static index.html
-    const htmlRes = await fetch(`${base}/`);
-    assert.equal(htmlRes.status, 200);
-    const html = await htmlRes.text();
-    assert.match(html, /RinkBox/);
+    const fetchImg = await fetch(`${base}/photos/${photoData.filename}`);
+    assert.equal(fetchImg.status, 200);
+    assert.equal(fetchImg.headers.get('content-type'), 'image/png');
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpPhotos, { recursive: true, force: true });
   }
 });

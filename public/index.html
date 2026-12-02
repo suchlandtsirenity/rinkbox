@@ -49,6 +49,12 @@
       </dl>
 
       <div class="header-actions">
+        <button type="button" class="btn btn-secondary" id="btn-open-pt-gauge" title="True-scale on-screen card thickness visualizer">
+          pt Gauge
+        </button>
+        <button type="button" class="btn btn-secondary" id="btn-open-rules">
+          Defaults &amp; Rules
+        </button>
         <button type="button" class="btn btn-secondary" id="btn-open-bulk">
           Bulk Paste
         </button>
@@ -65,11 +71,11 @@
       <div class="intake-header">
         <div class="intake-title-wrap">
           <h2 id="intake-heading">Quick Stack Entry</h2>
-          <span class="kbd-hint">Press <kbd>N</kbd> to log · <kbd>/</kbd> to search · <kbd>Enter</kbd> to add or +1 dupe</span>
+          <span class="kbd-hint">Press <kbd>N</kbd> to log · <kbd>/</kbd> to search · Use <code>/</code> or <code>,</code> for multi-player cards</span>
         </div>
         <label class="lock-toggle">
           <input type="checkbox" id="intake-lock-set" checked>
-          <span>Keep set &amp; box sticky</span>
+          <span>Keep set, stock &amp; box sticky</span>
         </label>
       </div>
 
@@ -78,21 +84,22 @@
         <div class="intake-context-row">
           <div class="field">
             <label for="in-season">Season</label>
-            <input id="in-season" name="season" list="dl-seasons" placeholder="2024-25" inputmode="text">
+            <input id="in-season" name="season" list="dl-seasons" placeholder="2024-25">
           </div>
-          <div class="field field-grow">
+          <div class="field">
             <label for="in-set">Brand / Set</label>
             <input id="in-set" name="set_name" list="dl-sets" placeholder="Upper Deck Series 1">
           </div>
           <div class="field">
             <label for="in-location">Box / Binder</label>
-            <input id="in-location" name="location" list="dl-locations" placeholder="Binder 1">
+            <input id="in-location" name="location" list="dl-locations" placeholder="Auto (Base default)">
           </div>
-          <div class="field field-compact">
+          <div class="field">
             <label for="in-condition">Cond.</label>
             <select id="in-condition" name="condition">
+              <option value="">Auto (Default)</option>
               <option value="MT">MT</option>
-              <option value="NM-MT" selected>NM-MT</option>
+              <option value="NM-MT">NM-MT</option>
               <option value="NM">NM</option>
               <option value="EX-MT">EX-MT</option>
               <option value="EX">EX</option>
@@ -105,30 +112,59 @@
 
         <!-- Primary rapid card row -->
         <div class="intake-main-row">
-          <div class="field field-num">
+          <div class="field">
             <label for="in-number">Card #</label>
             <input id="in-number" name="card_number" placeholder="201">
           </div>
-          <div class="field field-player">
-            <label for="in-player">Player <span class="req">*</span></label>
-            <input id="in-player" name="player" list="dl-players" placeholder="Connor Bedard" required>
+          <div class="field">
+            <label for="in-player">
+              Player(s) <span class="req">*</span>
+              <span id="in-format-pill" class="inline-format-badge" hidden></span>
+            </label>
+            <input id="in-player" name="player" list="dl-players" placeholder="Connor Zary (or A / B / C / D for quad)" required>
           </div>
-          <div class="field field-team">
-            <label for="in-team">Team</label>
-            <input id="in-team" name="team" list="dl-teams" placeholder="CHI">
+          <div class="field">
+            <label for="in-team">Team(s)</label>
+            <input id="in-team" name="team" list="dl-teams" placeholder="CGY">
           </div>
-          <div class="field field-variant">
+          <div class="field">
             <label for="in-variant">Variant / Subset</label>
             <input id="in-variant" name="variant" list="dl-variants" placeholder="Base" value="Base">
           </div>
-          <div class="field field-qty">
+          <div class="field">
             <label for="in-qty">Qty</label>
             <input id="in-qty" name="qty" type="number" min="1" max="999" value="1">
           </div>
-          <div class="field field-submit">
+          <div class="field">
             <button type="submit" class="btn btn-primary btn-submit" id="btn-intake-submit">
               Add Card
             </button>
+          </div>
+        </div>
+
+        <!-- Physical stock, thickness pt, and auto-protection row -->
+        <div class="intake-physical-row">
+          <div class="field">
+            <label for="in-material">Card Stock / Material</label>
+            <select id="in-material" name="material"></select>
+          </div>
+          <div class="field">
+            <label for="in-pt">Thickness (pt)</label>
+            <div class="input-with-btn">
+              <select id="in-pt" name="thickness_pt"></select>
+              <button type="button" class="btn btn-secondary btn-sm" data-open-pt-for="in-pt" title="Measure thickness with on-screen pt Gauge">Gauge</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="in-protection">
+              Protection / Sleeve
+              <span id="in-auto-prot-hint" class="auto-rule-hint"></span>
+            </label>
+            <select id="in-protection" name="protection"></select>
+          </div>
+          <div class="field">
+            <label for="in-target-protection">Needs Upgrade To</label>
+            <select id="in-target-protection" name="target_protection"></select>
           </div>
         </div>
 
@@ -138,12 +174,23 @@
             <label class="toggle-chip"><input type="checkbox" id="in-rookie" name="is_rookie"><span>RC</span></label>
             <label class="toggle-chip"><input type="checkbox" id="in-auto" name="is_auto"><span>Auto</span></label>
             <label class="toggle-chip"><input type="checkbox" id="in-mem" name="is_mem"><span>Mem / Patch</span></label>
+            <label class="toggle-chip toggle-chip-plate"><input type="checkbox" id="in-plate" name="is_plate"><span>Plate 1/1</span></label>
             <label class="toggle-chip"><input type="checkbox" id="in-insert" name="is_insert"><span>Insert</span></label>
             <label class="toggle-chip"><input type="checkbox" id="in-pc" name="is_pc"><span>PC</span></label>
             <label class="toggle-chip"><input type="checkbox" id="in-trade" name="for_trade"><span>For Trade</span></label>
           </div>
 
           <div class="intake-optional-fields">
+            <label class="inline-mini-field" id="in-plate-color-wrap" hidden>
+              <span>CMYK</span>
+              <select id="in-plate-color" name="plate_color">
+                <option value="">Any</option>
+                <option value="Cyan">Cyan</option>
+                <option value="Magenta">Magenta</option>
+                <option value="Yellow">Yellow</option>
+                <option value="Black">Black</option>
+              </select>
+            </label>
             <label class="inline-mini-field">
               <span>Serial #</span>
               <input id="in-serial" name="serial_number" placeholder="42/99">
@@ -179,12 +226,14 @@
         <button type="button" role="tab" id="tab-sets" aria-selected="false" aria-controls="panel-sets" class="view-tab" data-tab="sets">
           Sets &amp; Checklists <span class="tab-badge" id="tab-badge-sets">0</span>
         </button>
+        <button type="button" role="tab" id="tab-pc" aria-selected="false" aria-controls="panel-pc" class="view-tab" data-tab="pc">
+          PC &amp; Supplies <span class="tab-badge" id="tab-badge-needs">0</span>
+        </button>
       </div>
     </div>
 
     <!-- Inventory / Dupes Panel -->
     <section id="panel-inventory" class="tab-panel" role="tabpanel" aria-labelledby="tab-inventory">
-      <!-- Dupes & Trade banner (visible in Dupes tab) -->
       <div id="dupes-banner" class="dupes-banner" hidden>
         <div class="dupes-banner-stats">
           <div>
@@ -210,7 +259,7 @@
       <div class="filter-bar">
         <div class="search-box">
           <label for="filter-q" class="sr-only">Search cards</label>
-          <input id="filter-q" type="search" placeholder="Search player, #card, set, team, variant, box...">
+          <input id="filter-q" type="search" placeholder="Search player, #card, set, team, material, 55pt, plate, sleeve, box...">
         </div>
 
         <div class="filter-pills" id="quick-filter-pills" role="group" aria-label="Quick filters">
@@ -218,6 +267,9 @@
           <button type="button" class="filter-pill" data-view="dupes">Dupes (2+)</button>
           <button type="button" class="filter-pill" data-view="rookies">Rookies</button>
           <button type="button" class="filter-pill" data-view="hits">Hits</button>
+          <button type="button" class="filter-pill" data-view="plates">Plates 1/1</button>
+          <button type="button" class="filter-pill" data-view="multi">Multi-Player</button>
+          <button type="button" class="filter-pill" data-view="needs_case">Needs Case</button>
           <button type="button" class="filter-pill" data-view="pc">PC</button>
           <button type="button" class="filter-pill" data-view="trade">For Trade</button>
         </div>
@@ -226,6 +278,8 @@
           <select id="filter-season" aria-label="Filter by season"><option value="">All seasons</option></select>
           <select id="filter-set" aria-label="Filter by set"><option value="">All sets</option></select>
           <select id="filter-team" aria-label="Filter by team"><option value="">All teams</option></select>
+          <select id="filter-material" aria-label="Filter by material"><option value="">All stocks</option></select>
+          <select id="filter-protection" aria-label="Filter by protection"><option value="">All sleeves/cases</option></select>
           <select id="filter-location" aria-label="Filter by box or binder"><option value="">All boxes</option></select>
           <button type="button" class="btn btn-ghost" id="btn-reset-filters" hidden>Reset</button>
         </div>
@@ -235,8 +289,8 @@
       <div id="bulk-bar" class="bulk-bar" hidden>
         <span id="bulk-count">0 selected</span>
         <div class="bulk-bar-actions">
-          <input id="bulk-location-input" list="dl-locations" placeholder="Move to box/binder...">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-move">Move</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-open-bulk-edit">Bulk Edit / Lines...</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-reapply">Re-apply Sleeve Rules</button>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-pc">Mark PC</button>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-trade">Mark Trade</button>
           <button type="button" class="btn btn-danger btn-sm" id="btn-bulk-delete">Delete</button>
@@ -247,13 +301,14 @@
       <!-- Result summary line -->
       <div class="table-meta-bar">
         <p id="results-summary">0 cards</p>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-edit-visible-lines" hidden>Edit Visible Lines...</button>
         <div id="table-sort-status" class="sr-only" role="status" aria-live="polite"></div>
       </div>
 
       <!-- Empty state -->
       <div id="empty-state" class="empty-state" hidden>
         <h3 id="empty-title">Your card box is empty</h3>
-        <p id="empty-desc">Start typing a card above (e.g. Season <strong>2024-25</strong>, Set <strong>Upper Deck Series 1</strong>, Card <strong>#201</strong>) — dupes merge automatically.</p>
+        <p id="empty-desc">Start typing a card above — dupes merge automatically, multi-player cards split cleanly, and your protection rules auto-sleeve as you go.</p>
         <div class="empty-actions" id="empty-starter-actions">
           <button type="button" class="btn btn-primary" id="btn-load-sample">Load 24 Sample Hockey Cards</button>
           <button type="button" class="btn btn-secondary" id="btn-empty-bulk">Paste a List of Cards</button>
@@ -271,7 +326,7 @@
               </th>
               <th scope="col" data-type="text" data-col="player">
                 <button type="button" commandfor="cards-table" command="--sort">
-                  Player <span class="sort-icon" aria-hidden="true"></span>
+                  Player(s) <span class="sort-icon" aria-hidden="true"></span>
                 </button>
               </th>
               <th scope="col" data-type="text" data-col="season">
@@ -294,6 +349,16 @@
                   Team <span class="sort-icon" aria-hidden="true"></span>
                 </button>
               </th>
+              <th scope="col" data-type="number" data-col="pt">
+                <button type="button" commandfor="cards-table" command="--sort">
+                  Stock &amp; pt <span class="sort-icon" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" data-type="text" data-col="protection">
+                <button type="button" commandfor="cards-table" command="--sort">
+                  Protection <span class="sort-icon" aria-hidden="true"></span>
+                </button>
+              </th>
               <th scope="col" data-type="number" data-col="qty">
                 <button type="button" commandfor="cards-table" command="--sort">
                   Qty &amp; Dupes <span class="sort-icon" aria-hidden="true"></span>
@@ -302,11 +367,6 @@
               <th scope="col" data-type="text" data-col="location">
                 <button type="button" commandfor="cards-table" command="--sort">
                   Box / Cond. <span class="sort-icon" aria-hidden="true"></span>
-                </button>
-              </th>
-              <th scope="col" data-type="number" data-col="value">
-                <button type="button" commandfor="cards-table" command="--sort">
-                  Est. $ <span class="sort-icon" aria-hidden="true"></span>
                 </button>
               </th>
               <th scope="col" class="col-actions">Actions</th>
@@ -322,7 +382,7 @@
       <div class="sets-intro">
         <div>
           <h2>Sets &amp; Number Checklists</h2>
-          <p>Click any owned number to add <strong>+1 dupe</strong>, or click a missing gap to jump straight into Quick Entry.</p>
+          <p>Click any owned number for <strong>+1 dupe</strong>, click a missing gap to add it, or use <strong>Bulk Edit Set</strong> to set thickness/stock/sleeves for an entire set at once.</p>
         </div>
         <label class="lock-toggle">
           <input type="checkbox" id="sets-show-gaps" checked>
@@ -330,6 +390,41 @@
         </label>
       </div>
       <div id="sets-grid" class="sets-grid"></div>
+    </section>
+
+    <!-- Player PCs & Supplies Shopping List Panel -->
+    <section id="panel-pc" class="tab-panel is-inactive" role="tabpanel" aria-labelledby="tab-pc">
+      <div class="pc-layout">
+        <!-- Player PC Tracker -->
+        <div class="pc-card-panel">
+          <div class="pc-header-row">
+            <div>
+              <h2>Player PC &amp; Rainbow Tracker</h2>
+              <p class="muted">Pin your PC players (e.g. Connor Zary) to track every single, multi-player quad, rainbow parallel, and CMYK 1/1 printing plate.</p>
+            </div>
+            <form id="pc-pin-form" class="pc-pin-form">
+              <input id="pc-pin-input" list="dl-players" placeholder="Pin player (e.g. Connor Zary)">
+              <button type="submit" class="btn btn-primary btn-sm">Pin PC</button>
+            </form>
+          </div>
+          <div id="pc-pinned-bar" class="pc-pinned-bar"></div>
+          <div id="pc-detail-body" class="pc-detail-body"></div>
+        </div>
+
+        <!-- Needs Upgrade / Supply Shopping List -->
+        <div class="pc-card-panel">
+          <div class="pc-header-row">
+            <div>
+              <h2>Protection Shopping List &amp; Supplies</h2>
+              <p class="muted">Cards waiting for a Mag-Touch, thick sleeve, or upgrade — grouped by exact <code>pt</code> size.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-flag-rule-mismatches">
+              Check Rules for Upgrades
+            </button>
+          </div>
+          <div id="supplies-body" class="supplies-body"></div>
+        </div>
+      </div>
     </section>
   </main>
 
@@ -344,8 +439,271 @@
   <datalist id="dl-teams"></datalist>
   <datalist id="dl-variants"></datalist>
 
-  <!-- Edit Card Dialog -->
-  <dialog id="edit-dialog" class="app-dialog" closedby="any" aria-labelledby="edit-dialog-title">
+  <!-- True-Scale pt Thickness Visualizer Dialog -->
+  <dialog id="pt-gauge-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="pt-gauge-title">
+    <div class="dialog-header">
+      <h2 id="pt-gauge-title">On-Screen Card Thickness (pt) Visualizer</h2>
+      <button type="button" class="btn-icon" data-close-dialog="pt-gauge-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <div class="pt-cal-box">
+        <div class="pt-cal-top">
+          <div>
+            <strong>Display Calibration</strong>
+            <span class="muted" id="pt-cal-readout"></span>
+          </div>
+          <div class="pt-presets" role="group" aria-label="Laptop screen presets">
+            <button type="button" class="btn btn-sm btn-secondary" data-screen-diag="13.3">13.3" 1080p</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-screen-diag="14">14" 1080p</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-screen-diag="15.6">15.6" 1080p</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-screen-diag="17.3">17.3" 1080p</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-screen-diag="24">24" 1080p</button>
+          </div>
+        </div>
+        <div class="pt-card-calibrator">
+          <div class="pt-cal-slider-row">
+            <label for="pt-cal-slider">Hold any standard hockey card (2.5" / 63.5mm wide) against this bar and adjust until edges match:</label>
+            <input id="pt-cal-slider" type="range" min="2.2" max="7.5" step="0.02">
+          </div>
+          <div id="pt-ref-card" class="pt-ref-card">
+            <span>Standard Hockey Card Width = 2.5" (63.5 mm)</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="dialog-help">Hold the edge of your card directly against the left bars below (1 pt = 0.001 inch = 0.0254 mm). Click any row to apply that <code>pt</code> size.</p>
+      <div id="pt-gauge-list" class="pt-gauge-list"></div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">Calibration saves automatically in your browser.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="pt-gauge-dialog">Close</button>
+    </div>
+  </dialog>
+
+  <!-- Base Setup & Auto-Protection Rules Dialog -->
+  <dialog id="rules-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="rules-dialog-title">
+    <div class="dialog-header">
+      <h2 id="rules-dialog-title">Base Setup &amp; Auto-Protection Rules</h2>
+      <button type="button" class="btn-icon" data-close-dialog="rules-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <section class="tools-section">
+        <h3>Base Defaults (Assumed When Left Blank)</h3>
+        <p class="muted">Leave stock, thickness, condition, or protection blank during Quick Entry and RinkBox fills these in automatically.</p>
+        <div class="dialog-grid">
+          <div class="field">
+            <label for="cfg-def-condition">Default Condition</label>
+            <select id="cfg-def-condition">
+              <option value="MT">MT</option>
+              <option value="NM-MT">NM-MT</option>
+              <option value="NM">NM</option>
+              <option value="EX-MT">EX-MT</option>
+              <option value="EX">EX</option>
+              <option value="VG">VG</option>
+              <option value="G">Good</option>
+              <option value="P">Poor</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-def-material">Default Stock / Material</label>
+            <select id="cfg-def-material"></select>
+          </div>
+          <div class="field">
+            <label for="cfg-def-pt">Default Thickness (pt)</label>
+            <select id="cfg-def-pt"></select>
+          </div>
+          <div class="field">
+            <label for="cfg-def-protection">Fallback Protection</label>
+            <select id="cfg-def-protection"></select>
+          </div>
+          <div class="field field-span-2">
+            <label for="cfg-def-location">Default Box / Binder</label>
+            <input id="cfg-def-location" list="dl-locations" placeholder="e.g. Sorting Tray or Box A">
+          </div>
+        </div>
+      </section>
+
+      <section class="tools-section">
+        <div class="rules-section-head">
+          <div>
+            <h3>Auto-Protection Rules (Top-to-Bottom Priority)</h3>
+            <p class="muted">First matching rule wins when Protection is set to <strong>Auto</strong>. Example: put your Zary PC Mag-Touch rule at the top, then Chrome / chunky card rules below.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-add-zary-template">+ Player PC Mag-Touch Rule</button>
+        </div>
+
+        <div id="rules-list" class="rules-list"></div>
+
+        <form id="add-rule-form" class="add-rule-box">
+          <strong>Add New Rule</strong>
+          <div class="dialog-grid">
+            <div class="field">
+              <label for="rl-player">Player contains</label>
+              <input id="rl-player" list="dl-players" placeholder="e.g. Connor Zary">
+            </div>
+            <div class="field">
+              <label for="rl-set">Set contains</label>
+              <input id="rl-set" list="dl-sets" placeholder="e.g. Allure">
+            </div>
+            <div class="field">
+              <label for="rl-material">Material is</label>
+              <select id="rl-material"></select>
+            </div>
+            <div class="field">
+              <label for="rl-min-pt">Min Thickness (pt)</label>
+              <input id="rl-min-pt" type="number" min="20" max="360" placeholder="e.g. 55">
+            </div>
+            <div class="field">
+              <label for="rl-protection">Assign Protection</label>
+              <select id="rl-protection"></select>
+            </div>
+            <div class="field">
+              <label for="rl-name">Rule Label (optional)</label>
+              <input id="rl-name" placeholder="Auto-generated if blank">
+            </div>
+          </div>
+          <div class="chip-group">
+            <label class="toggle-chip"><input type="checkbox" id="rl-pc"><span>PC only</span></label>
+            <label class="toggle-chip"><input type="checkbox" id="rl-plate"><span>Printing Plate</span></label>
+            <label class="toggle-chip"><input type="checkbox" id="rl-auto"><span>Auto</span></label>
+            <label class="toggle-chip"><input type="checkbox" id="rl-mem"><span>Mem / Patch</span></label>
+            <label class="toggle-chip"><input type="checkbox" id="rl-rookie"><span>Rookie</span></label>
+            <button type="submit" class="btn btn-primary btn-sm">Add Rule</button>
+          </div>
+        </form>
+      </section>
+    </div>
+    <div class="dialog-footer">
+      <div class="tools-btn-row">
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-rules-flag-all" title="Keep current sleeves as-is, but flag any cards that should be upgraded to match your rules">Flag Mismatches as Needs Case</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-rules-apply-all" title="Overwrite current protection on all cards using your rules">Apply Rules to All Cards</button>
+      </div>
+      <div class="dialog-footer-right">
+        <button type="button" class="btn btn-secondary" data-close-dialog="rules-dialog">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btn-save-rules">Save Defaults &amp; Rules</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Power Bulk Edit & Line-by-Line Editor Dialog -->
+  <dialog id="bulk-edit-dialog" class="app-dialog app-dialog-xl" closedby="any" aria-labelledby="bulk-edit-title">
+    <div class="dialog-header">
+      <h2 id="bulk-edit-title">Bulk Edit Cards</h2>
+      <button type="button" class="btn-icon" data-close-dialog="bulk-edit-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <div class="subtab-bar" role="tablist" aria-label="Bulk edit mode">
+        <button type="button" role="tab" class="subtab-btn is-active" data-bulk-mode="batch" aria-selected="true">Batch Apply (All Selected)</button>
+        <button type="button" role="tab" class="subtab-btn" data-bulk-mode="lines" aria-selected="false">Edit by Lines (Spreadsheet)</button>
+      </div>
+
+      <!-- Mode 1: Batch Apply -->
+      <form id="bulk-batch-form" class="bulk-mode-panel">
+        <p class="dialog-help" id="bulk-batch-desc">Only fields you fill in or toggle below will be updated across all selected cards.</p>
+        <div class="dialog-grid">
+          <div class="field">
+            <label for="be-material">Set Stock / Material</label>
+            <select id="be-material"></select>
+          </div>
+          <div class="field">
+            <label for="be-pt">Set Thickness (pt)</label>
+            <div class="input-with-btn">
+              <select id="be-pt"></select>
+              <button type="button" class="btn btn-secondary btn-sm" data-open-pt-for="be-pt">Gauge</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="be-protection">Set Protection / Sleeve</label>
+            <select id="be-protection"></select>
+          </div>
+          <div class="field">
+            <label for="be-target-protection">Set Needs Upgrade To</label>
+            <select id="be-target-protection"></select>
+          </div>
+          <div class="field">
+            <label for="be-location">Move to Box / Binder</label>
+            <input id="be-location" list="dl-locations" placeholder="(leave blank to keep)">
+          </div>
+          <div class="field">
+            <label for="be-condition">Set Condition</label>
+            <select id="be-condition">
+              <option value="">(no change)</option>
+              <option value="MT">MT</option>
+              <option value="NM-MT">NM-MT</option>
+              <option value="NM">NM</option>
+              <option value="EX-MT">EX-MT</option>
+              <option value="EX">EX</option>
+              <option value="VG">VG</option>
+              <option value="G">Good</option>
+              <option value="P">Poor</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="be-pc">PC Status</label>
+            <select id="be-pc">
+              <option value="">(no change)</option>
+              <option value="1">Mark as PC</option>
+              <option value="0">Remove from PC</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="be-trade">Trade Status</label>
+            <select id="be-trade">
+              <option value="">(no change)</option>
+              <option value="1">Mark For Trade</option>
+              <option value="0">Clear For Trade</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="be-plate">Printing Plate</label>
+            <select id="be-plate">
+              <option value="">(no change)</option>
+              <option value="1">Mark as Plate 1/1</option>
+              <option value="0">Not a Plate</option>
+            </select>
+          </div>
+        </div>
+        <label class="lock-toggle">
+          <input type="checkbox" id="be-reapply-rules">
+          <span>Auto-calculate Protection from my Rules (after applying new material/pt)</span>
+        </label>
+        <div class="dialog-footer-inline">
+          <button type="button" class="btn btn-secondary" data-close-dialog="bulk-edit-dialog">Cancel</button>
+          <button type="submit" class="btn btn-primary">Apply to Selected Cards</button>
+        </div>
+      </form>
+
+      <!-- Mode 2: Edit by Lines -->
+      <div id="bulk-lines-panel" class="bulk-mode-panel" hidden>
+        <p class="dialog-help">Edit each card line-by-line (great for setting individual thicknesses, sleeves, plates, or boxes across a whole set), then click <strong>Save All Lines</strong>.</p>
+        <div class="lines-editor-wrap">
+          <table class="lines-editor-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Player(s)</th>
+                <th>Variant</th>
+                <th>Stock</th>
+                <th>pt</th>
+                <th>Protection</th>
+                <th>Needs Case</th>
+                <th>Box</th>
+                <th>Qty</th>
+              </tr>
+            </thead>
+            <tbody id="bulk-lines-tbody"></tbody>
+          </table>
+        </div>
+        <div class="dialog-footer-inline">
+          <button type="button" class="btn btn-secondary" data-close-dialog="bulk-edit-dialog">Cancel</button>
+          <button type="button" class="btn btn-primary" id="btn-save-bulk-lines">Save All Lines</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Edit Single Card Dialog -->
+  <dialog id="edit-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="edit-dialog-title">
     <div class="dialog-header">
       <h2 id="edit-dialog-title">Edit Hockey Card</h2>
       <button type="button" class="btn-icon" data-close-dialog="edit-dialog" aria-label="Close dialog">&times;</button>
@@ -366,20 +724,60 @@
           <input id="ed-number" name="card_number">
         </div>
         <div class="field field-span-2">
-          <label for="ed-player">Player <span class="req">*</span></label>
+          <label for="ed-player">Player(s) <span class="req">*</span> (separate multi-player with / or ,)</label>
           <input id="ed-player" name="player" required>
         </div>
         <div class="field">
-          <label for="ed-team">Team</label>
+          <label for="ed-team">Team(s)</label>
           <input id="ed-team" name="team" list="dl-teams">
+        </div>
+        <div class="field">
+          <label for="ed-format">Card Format</label>
+          <select id="ed-format" name="card_format">
+            <option value="Single">Single</option>
+            <option value="Dual">Dual</option>
+            <option value="Triple">Triple</option>
+            <option value="Quad">Quad</option>
+            <option value="Multi">Multi (5+)</option>
+            <option value="Booklet">Booklet</option>
+          </select>
         </div>
         <div class="field">
           <label for="ed-variant">Variant / Parallel</label>
           <input id="ed-variant" name="variant" list="dl-variants">
         </div>
         <div class="field">
+          <label for="ed-material">Card Stock / Material</label>
+          <select id="ed-material" name="material"></select>
+        </div>
+        <div class="field">
+          <label for="ed-pt">Thickness (pt)</label>
+          <div class="input-with-btn">
+            <select id="ed-pt" name="thickness_pt"></select>
+            <button type="button" class="btn btn-secondary btn-sm" data-open-pt-for="ed-pt">Gauge</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="ed-plate-color">Plate Color (CMYK)</label>
+          <select id="ed-plate-color" name="plate_color">
+            <option value="">None / N/A</option>
+            <option value="Cyan">Cyan</option>
+            <option value="Magenta">Magenta</option>
+            <option value="Yellow">Yellow</option>
+            <option value="Black">Black</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="ed-protection">Current Protection</label>
+          <select id="ed-protection" name="protection"></select>
+        </div>
+        <div class="field">
+          <label for="ed-target-protection">Needs Upgrade To</label>
+          <select id="ed-target-protection" name="target_protection"></select>
+        </div>
+        <div class="field">
           <label for="ed-serial">Serial #</label>
-          <input id="ed-serial" name="serial_number" placeholder="e.g. 42/99">
+          <input id="ed-serial" name="serial_number" placeholder="e.g. 42/99 or 1/1">
         </div>
         <div class="field">
           <label for="ed-qty">Quantity</label>
@@ -416,18 +814,42 @@
         <label class="toggle-chip"><input type="checkbox" id="ed-rookie" name="is_rookie"><span>RC</span></label>
         <label class="toggle-chip"><input type="checkbox" id="ed-auto" name="is_auto"><span>Auto</span></label>
         <label class="toggle-chip"><input type="checkbox" id="ed-mem" name="is_mem"><span>Mem / Patch</span></label>
+        <label class="toggle-chip toggle-chip-plate"><input type="checkbox" id="ed-plate" name="is_plate"><span>Plate 1/1</span></label>
         <label class="toggle-chip"><input type="checkbox" id="ed-insert" name="is_insert"><span>Insert</span></label>
         <label class="toggle-chip"><input type="checkbox" id="ed-pc" name="is_pc"><span>PC</span></label>
         <label class="toggle-chip"><input type="checkbox" id="ed-trade" name="for_trade"><span>For Trade</span></label>
       </div>
 
+      <!-- Local Photos (front / back) -->
+      <div class="photo-row">
+        <div class="photo-slot">
+          <label>Front Photo (local)</label>
+          <div id="ed-photo-front-preview" class="photo-preview"></div>
+          <div class="photo-slot-actions">
+            <input type="file" id="ed-photo-front-input" accept="image/png,image/jpeg,image/webp">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-front" hidden>Remove</button>
+          </div>
+        </div>
+        <div class="photo-slot">
+          <label>Back Photo (local)</label>
+          <div id="ed-photo-back-preview" class="photo-preview"></div>
+          <div class="photo-slot-actions">
+            <input type="file" id="ed-photo-back-input" accept="image/png,image/jpeg,image/webp">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-back" hidden>Remove</button>
+          </div>
+        </div>
+      </div>
+
       <div class="field">
         <label for="ed-notes">Notes</label>
-        <textarea id="ed-notes" name="notes" rows="2" placeholder="e.g. sharp corners, pulled from hobby box, soft top-left corner"></textarea>
+        <textarea id="ed-notes" name="notes" rows="2" placeholder="e.g. sharp corners, 3-color patch, slight Allure curve"></textarea>
       </div>
 
       <div class="dialog-footer">
-        <button type="button" class="btn btn-danger" id="btn-ed-delete">Delete Card</button>
+        <div class="tools-btn-row">
+          <button type="button" class="btn btn-danger" id="btn-ed-delete">Delete</button>
+          <button type="button" class="btn btn-secondary" id="btn-ed-split" hidden title="Split 1 copy into its own row (e.g. 1 in a Mag-Touch PC and the rest in Trade Box)">Split 1 Copy</button>
+        </div>
         <div class="dialog-footer-right">
           <button type="button" class="btn btn-secondary" data-close-dialog="edit-dialog">Cancel</button>
           <button type="submit" class="btn btn-primary">Save Changes</button>
@@ -444,7 +866,7 @@
     </div>
     <div class="dialog-body">
       <p class="dialog-help">
-        Paste one card per line. RinkBox automatically detects <code>#number</code>, <code>Player</code>, <code>TEAM</code>, <code>x3</code> quantity, <code>RC</code>, <code>YG</code>, <code>AUTO</code>, <code>MEM</code>, <code>/99</code>, and merges duplicates into your existing cards!
+        Paste one card per line. Detects <code>#number</code>, <code>Player A / Player B</code>, <code>CGY</code>, <code>x3</code>, <code>55pt</code>, <code>180pt</code>, <code>RC</code>, <code>YG</code>, <code>AUTO</code>, <code>MEM</code>, <code>Cyan Plate</code>, <code>Acetate</code>, <code>Chrome</code>, <code>/99</code>, and auto-sleeves using your rules!
       </p>
       <div class="dialog-grid">
         <div class="field">
@@ -453,7 +875,7 @@
         </div>
         <div class="field">
           <label for="bk-set">Default Set</label>
-          <input id="bk-set" list="dl-sets" placeholder="Upper Deck Series 1">
+          <input id="bk-set" list="dl-sets" placeholder="Upper Deck Allure">
         </div>
         <div class="field">
           <label for="bk-location">Default Box / Binder</label>
@@ -463,7 +885,7 @@
 
       <div class="field">
         <label for="bk-text">Cards (one per line)</label>
-        <textarea id="bk-text" rows="7" placeholder="201 Connor Bedard CHI YG x2&#10;1 Connor McDavid EDM x4&#10;87 Sidney Crosby PIT AUTO /25&#10;#34 Auston Matthews TOR x3 | Box A"></textarea>
+        <textarea id="bk-text" rows="7" placeholder="462 Connor Zary CGY YG x2&#10;118 Connor Zary CGY Chrome 55pt PC&#10;462 Connor Zary CGY Cyan Plate 1/1 PC&#10;QT-1 Connor Zary / Nazem Kadri / Jonathan Huberdeau / MacKenzie Weegar CGY TAG 180pt 3/5 PC"></textarea>
       </div>
 
       <div id="bk-preview" class="bulk-preview" hidden></div>
@@ -481,7 +903,7 @@
     </div>
   </dialog>
 
-  <!-- Backup & Settings Dialog (includes 3-state color scheme control per modern-web-guidance) -->
+  <!-- Backup & Settings Dialog -->
   <dialog id="tools-dialog" class="app-dialog" closedby="any" aria-labelledby="tools-dialog-title">
     <div class="dialog-header">
       <h2 id="tools-dialog-title">Backup, Import &amp; Settings</h2>
@@ -509,7 +931,7 @@
 
       <section class="tools-section">
         <h3>Import CSV or JSON Backup</h3>
-        <p class="muted">Import a spreadsheet (columns like <code>season</code>, <code>set_name</code>, <code>card_number</code>, <code>player</code>, <code>team</code>, <code>qty</code>) or a RinkBox JSON backup. Matching cards merge automatically.</p>
+        <p class="muted">Import a spreadsheet or RinkBox JSON backup (JSON backups also restore your defaults &amp; auto-sleeving rules).</p>
         <div class="tools-btn-row">
           <input type="file" id="import-file-input" accept=".csv,.json,text/csv,application/json">
           <button type="button" class="btn btn-primary" id="btn-run-file-import">Import File</button>
@@ -517,8 +939,13 @@
       </section>
 
       <section class="tools-section">
+        <h3>Phone / Local Wi-Fi Mode</h3>
+        <p class="muted">Want to log cards from your phone on the floor next to your boxes? Run <code>npm run start:lan</code> to open RinkBox across your home Wi-Fi.</p>
+      </section>
+
+      <section class="tools-section">
         <h3>Sample Data</h3>
-        <p class="muted">Want to explore RinkBox with a realistic set of rookies, base dupes, and Tim Hortons cards?</p>
+        <p class="muted">Load 24 realistic sample cards (including a Quad Tag, Cyan 1/1 Printing Plate, Chrome Allure, Acetate, and dupes).</p>
         <button type="button" class="btn btn-secondary" id="btn-tools-sample">Load 24 Sample Cards</button>
       </section>
     </div>

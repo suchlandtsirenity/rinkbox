@@ -1,6 +1,6 @@
 // Quick-paste line parser and RFC-4180 CSV parser/serializer for hockey cards
 
-import { NHL_TEAMS, normalizeTeam } from '../public/shared-data.js';
+import { NHL_TEAMS, parseTeamsList } from '../public/shared-data.js';
 
 const TEAM_CODES = new Set(NHL_TEAMS.map((t) => t.code));
 
@@ -21,12 +21,17 @@ export function parseQuickLines(text, defaults = {}) {
     let is_insert = 0;
     let is_pc = 0;
     let for_trade = 0;
+    let is_plate = 0;
+    let plate_color = '';
     let serial_number = '';
+    let thickness_pt = defaults.thickness_pt || '';
+    let material = defaults.material || '';
     let variant = defaults.variant || 'Base';
     let location = defaults.location || '';
+    let protection = defaults.protection || 'Auto';
     let notes = '';
 
-    // Extract optional trailing note after " - " or " | "
+    // Extract optional trailing note after " | "
     const pipeParts = line.split(/\s+\|\s+/);
     if (pipeParts.length > 1) {
       line = pipeParts[0].trim();
@@ -40,11 +45,46 @@ export function parseQuickLines(text, defaults = {}) {
       line = line.replace(qtyMatch[0], ' ').trim();
     }
 
-    // Extract serial numbering like 42/99 or /250
+    // Extract thickness like 35pt, 55pt, 130pt, 180pt
+    const ptMatch = line.match(/(?:^|\s)(\d{2,3})pt(?=\s|$)/i);
+    if (ptMatch) {
+      thickness_pt = Number.parseInt(ptMatch[1], 10);
+      line = line.replace(ptMatch[0], ' ').trim();
+    }
+
+    // Extract serial numbering like 42/99, 1/1, or /250
     const serialMatch = line.match(/(?:^|\s)(\d*\/\d+)(?=\s|$)/);
     if (serialMatch) {
       serial_number = serialMatch[1];
       line = line.replace(serialMatch[0], ' ').trim();
+    }
+
+    // Extract Printing Plate + optional CMYK color
+    const plateMatch = line.match(/(?:^|\s)(?:(cyan|magenta|yellow|black)\s+)?(?:printing\s+plate|plate)(?:\s+(cyan|magenta|yellow|black))?(?=\s|$)/i);
+    if (plateMatch) {
+      is_plate = 1;
+      material = 'Printing Plate';
+      const rawColor = plateMatch[1] || plateMatch[2] || '';
+      if (rawColor) {
+        plate_color = rawColor[0].toUpperCase() + rawColor.slice(1).toLowerCase();
+      }
+      if (!serial_number) serial_number = '1/1';
+      if (variant === 'Base') variant = 'Printing Plate';
+      line = line.replace(plateMatch[0], ' ').trim();
+    }
+
+    // Material keywords
+    const materialMatchers = [
+      { re: /(?:^|\s)(acetate|clear\s+cut)(?=\s|$)/i, val: 'Acetate' },
+      { re: /(?:^|\s)(chrome|chromium)(?=\s|$)/i, val: 'Chrome' },
+      { re: /(?:^|\s)(canvas)(?=\s|$)/i, val: 'Canvas' }
+    ];
+    for (const { re, val } of materialMatchers) {
+      const m = line.match(re);
+      if (m) {
+        material = val;
+        line = line.replace(m[0], ' ').trim();
+      }
     }
 
     // Extract variant/tag keywords
@@ -52,7 +92,7 @@ export function parseQuickLines(text, defaults = {}) {
       { re: /(?:^|\s)(YG|Young\s+Guns)(?=\s|$)/i, fn: () => { is_rookie = 1; variant = 'Young Guns'; } },
       { re: /(?:^|\s)(RC|Rookie)(?=\s|$)/i, fn: () => { is_rookie = 1; } },
       { re: /(?:^|\s)(AUTO|Autograph)(?=\s|$)/i, fn: () => { is_auto = 1; } },
-      { re: /(?:^|\s)(MEM|PATCH|JERSEY|JSY)(?=\s|$)/i, fn: () => { is_mem = 1; } },
+      { re: /(?:^|\s)(MEM|PATCH|JERSEY|JSY|TAG)(?=\s|$)/i, fn: () => { is_mem = 1; } },
       { re: /(?:^|\s)(INSERT)(?=\s|$)/i, fn: () => { is_insert = 1; } },
       { re: /(?:^|\s)(PC)(?=\s|$)/i, fn: () => { is_pc = 1; } },
       { re: /(?:^|\s)(FT|TRADE)(?=\s|$)/i, fn: () => { for_trade = 1; } }
@@ -74,13 +114,14 @@ export function parseQuickLines(text, defaults = {}) {
       line = numMatch[2].trim();
     }
 
-    // Check if last token is a 3-letter NHL team code
+    // Check if trailing tokens are 3-letter NHL team codes (supports multi-team like CGY/EDM!)
     let team = defaults.team || '';
     const tokens = line.split(/\s+/).filter(Boolean);
     if (tokens.length >= 2) {
-      const lastUpper = tokens[tokens.length - 1].replace(/[(),]/g, '').toUpperCase();
-      if (TEAM_CODES.has(lastUpper)) {
-        team = lastUpper;
+      const lastRaw = tokens[tokens.length - 1].replace(/[(),]/g, '');
+      const candidateParts = lastRaw.split('/').map((x) => x.toUpperCase()).filter(Boolean);
+      if (candidateParts.length && candidateParts.every((code) => TEAM_CODES.has(code))) {
+        team = candidateParts.join(' / ');
         tokens.pop();
       }
     }
@@ -103,7 +144,12 @@ export function parseQuickLines(text, defaults = {}) {
       is_insert,
       is_pc,
       for_trade,
-      condition: defaults.condition || 'NM-MT',
+      is_plate,
+      plate_color,
+      material,
+      thickness_pt,
+      protection,
+      condition: defaults.condition || '',
       graded: '',
       location,
       est_value: null,
@@ -128,13 +174,20 @@ export const CSV_COLUMNS = [
   'card_number',
   'player',
   'team',
+  'card_format',
   'variant',
   'serial_number',
   'qty',
   'extras',
+  'material',
+  'thickness_pt',
+  'protection',
+  'target_protection',
   'is_rookie',
   'is_auto',
   'is_mem',
+  'is_plate',
+  'plate_color',
   'is_insert',
   'is_pc',
   'for_trade',
@@ -225,7 +278,7 @@ export function parseCsv(text) {
     for (let c = 0; c < headers.length; c++) {
       obj[headers[c]] = vals[c] ?? '';
     }
-    const player = pick(obj, 'player', 'player_name', 'name');
+    const player = pick(obj, 'player', 'players', 'player_name', 'name');
     if (!player) continue;
 
     cards.push({
@@ -233,17 +286,24 @@ export function parseCsv(text) {
       set_name: pick(obj, 'set_name', 'set', 'brand', 'product'),
       card_number: pick(obj, 'card_number', 'number', 'card_num', 'card_no', '#'),
       player,
-      team: normalizeTeam(pick(obj, 'team', 'club')),
+      team: parseTeamsList(pick(obj, 'team', 'teams', 'club')).join(' / '),
+      card_format: pick(obj, 'card_format', 'format'),
       variant: pick(obj, 'variant', 'parallel', 'subset', 'insert') || 'Base',
       serial_number: pick(obj, 'serial_number', 'serial', 'numbered', 'print_run'),
       qty: Number.parseInt(pick(obj, 'qty', 'quantity', 'count') || '1', 10) || 1,
+      material: pick(obj, 'material', 'stock', 'card_stock'),
+      thickness_pt: pick(obj, 'thickness_pt', 'pt', 'thickness'),
+      protection: pick(obj, 'protection', 'sleeve', 'sleeved', 'case'),
+      target_protection: pick(obj, 'target_protection', 'wants_case', 'needs_case'),
       is_rookie: toBool(pick(obj, 'is_rookie', 'rookie', 'rc')),
       is_auto: toBool(pick(obj, 'is_auto', 'auto', 'autograph')),
       is_mem: toBool(pick(obj, 'is_mem', 'mem', 'memorabilia', 'jersey', 'patch')),
+      is_plate: toBool(pick(obj, 'is_plate', 'plate', 'printing_plate')),
+      plate_color: pick(obj, 'plate_color', 'cmyk'),
       is_insert: toBool(pick(obj, 'is_insert', 'insert_flag')),
       is_pc: toBool(pick(obj, 'is_pc', 'pc', 'personal_collection')),
       for_trade: toBool(pick(obj, 'for_trade', 'trade', 'ft')),
-      condition: pick(obj, 'condition', 'cond') || 'NM-MT',
+      condition: pick(obj, 'condition', 'cond'),
       graded: pick(obj, 'graded', 'grade', 'slab'),
       location: pick(obj, 'location', 'box', 'binder', 'storage'),
       est_value: pick(obj, 'est_value', 'value', 'price') || null,

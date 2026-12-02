@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { normalizeTeam } from '../public/shared-data.js';
+import {
+  DEFAULT_SETTINGS,
+  evaluateProtectionRules,
+  inferCardFormat,
+  parsePlayersList,
+  parseTeamsList
+} from '../public/shared-data.js';
 
 export function normalizeText(val) {
   return String(val ?? '').trim().replace(/\s+/g, ' ');
@@ -33,27 +39,94 @@ export function buildFingerprint(card) {
     normalizeKeyPart(card.player),
     normalizeKeyPart(card.variant || 'Base'),
     normalizeKeyPart(card.serial_number),
-    normalizeKeyPart(card.graded)
+    normalizeKeyPart(card.graded),
+    normalizeKeyPart(card.plate_color),
+    normalizeKeyPart(card.split_group)
   ];
   return parts.join('|');
 }
 
-export function sanitizeCardInput(raw) {
-  const player = normalizeText(raw.player);
-  if (!player) {
+export function hydrateCardRow(row) {
+  if (!row) return null;
+  let players = [];
+  let teams = [];
+  try {
+    players = JSON.parse(row.players_json || '[]');
+  } catch {
+    players = [];
+  }
+  if (!players.length && row.player) {
+    players = parsePlayersList(row.player);
+  }
+  try {
+    teams = JSON.parse(row.teams_json || '[]');
+  } catch {
+    teams = [];
+  }
+  if (!teams.length && row.team) {
+    teams = parseTeamsList(row.team);
+  }
+  return {
+    ...row,
+    players,
+    teams,
+    needs_upgrade: Boolean(row.target_protection && row.target_protection !== row.protection)
+  };
+}
+
+export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate = false } = {}) {
+  const base = settings?.base_defaults || DEFAULT_SETTINGS.base_defaults;
+  const players = parsePlayersList(raw.players?.length ? raw.players : raw.player);
+  if (!players.length) {
     throw new Error('Player name is required.');
   }
+  const player = players.join(' / ');
+  const teams = parseTeamsList(raw.teams?.length ? raw.teams : raw.team);
+  const team = teams.join(' / ');
+
   const season = normalizeText(raw.season);
   const set_name = normalizeText(raw.set_name);
   const card_number = normalizeCardNumber(raw.card_number);
   const card_number_num = extractCardNumInt(card_number);
-  const team = normalizeTeam(raw.team);
   const variant = normalizeText(raw.variant) || 'Base';
-  const serial_number = normalizeText(raw.serial_number);
+  const is_plate = raw.is_plate ? 1 : 0;
+  const plate_color = is_plate ? normalizeText(raw.plate_color) : '';
+  let serial_number = normalizeText(raw.serial_number);
+  if (is_plate && !serial_number) {
+    serial_number = '1/1';
+  }
   const graded = normalizeText(raw.graded);
-  const condition = normalizeText(raw.condition) || 'NM-MT';
-  const location = normalizeText(raw.location);
+
+  const setMemory = settings?.set_stock_memory?.[set_name.toLowerCase()];
+
+  let material = normalizeText(raw.material);
+  if (!material && !isUpdate) {
+    if (is_plate) material = 'Printing Plate';
+    else if (setMemory?.material) material = setMemory.material;
+    else material = base.material || 'Standard';
+  } else if (!material) {
+    material = is_plate ? 'Printing Plate' : base.material || 'Standard';
+  }
+
+  let thickness_pt = Number.parseInt(raw.thickness_pt, 10);
+  if (!Number.isFinite(thickness_pt) || thickness_pt <= 0) {
+    if (!isUpdate && setMemory?.thickness_pt) thickness_pt = Number(setMemory.thickness_pt);
+    else thickness_pt = Number(base.thickness_pt) || 35;
+  }
+
+  const condition = normalizeText(raw.condition) || base.condition || 'NM-MT';
+  const location =
+    raw.location !== undefined && raw.location !== null && String(raw.location).trim() !== ''
+      ? normalizeText(raw.location)
+      : !isUpdate
+        ? normalizeText(base.location)
+        : '';
   const notes = normalizeText(raw.notes);
+  const card_format = inferCardFormat(players, normalizeText(raw.card_format));
+  const split_group = normalizeText(raw.split_group);
+  const photo_front = normalizeText(raw.photo_front);
+  const photo_back = normalizeText(raw.photo_back);
+
   const qtyRaw = Number.parseInt(raw.qty ?? 1, 10);
   const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? qtyRaw : 1;
 
@@ -71,7 +144,10 @@ export function sanitizeCardInput(raw) {
     card_number,
     card_number_num,
     player,
+    players_json: JSON.stringify(players),
     team,
+    teams_json: JSON.stringify(teams),
+    card_format,
     variant,
     serial_number,
     qty,
@@ -81,12 +157,39 @@ export function sanitizeCardInput(raw) {
     is_insert: raw.is_insert ? 1 : 0,
     is_pc: raw.is_pc ? 1 : 0,
     for_trade: raw.for_trade ? 1 : 0,
+    is_plate,
+    plate_color,
+    material,
+    thickness_pt,
     condition,
     graded,
     location,
     est_value,
-    notes
+    notes,
+    protection: '',
+    target_protection: normalizeText(raw.target_protection),
+    photo_front,
+    photo_back,
+    split_group
   };
+
+  // Resolve protection via Auto rules when blank or explicitly "Auto"
+  const rawProt = normalizeText(raw.protection);
+  if (!rawProt || rawProt.toLowerCase() === 'auto') {
+    const evaluated = evaluateProtectionRules({ ...card, players }, settings);
+    card.protection = graded ? 'Graded Slab' : evaluated.protection;
+  } else {
+    card.protection = rawProt;
+  }
+
+  // If user checked "needs_case" without specifying a target, use the rule-recommended protection!
+  if (raw.needs_upgrade && !card.target_protection) {
+    const evaluated = evaluateProtectionRules({ ...card, players }, settings);
+    if (evaluated.protection && evaluated.protection !== card.protection) {
+      card.target_protection = evaluated.protection;
+    }
+  }
+
   card.fingerprint = buildFingerprint(card);
   return card;
 }
@@ -109,7 +212,10 @@ export function createCardStore(dbPath) {
       card_number TEXT NOT NULL DEFAULT '',
       card_number_num INTEGER,
       player TEXT NOT NULL,
+      players_json TEXT NOT NULL DEFAULT '[]',
       team TEXT NOT NULL DEFAULT '',
+      teams_json TEXT NOT NULL DEFAULT '[]',
+      card_format TEXT NOT NULL DEFAULT 'Single',
       variant TEXT NOT NULL DEFAULT 'Base',
       serial_number TEXT NOT NULL DEFAULT '',
       qty INTEGER NOT NULL DEFAULT 1 CHECK (qty >= 1),
@@ -119,23 +225,126 @@ export function createCardStore(dbPath) {
       is_insert INTEGER NOT NULL DEFAULT 0,
       is_pc INTEGER NOT NULL DEFAULT 0,
       for_trade INTEGER NOT NULL DEFAULT 0,
+      is_plate INTEGER NOT NULL DEFAULT 0,
+      plate_color TEXT NOT NULL DEFAULT '',
+      material TEXT NOT NULL DEFAULT 'Standard',
+      thickness_pt INTEGER NOT NULL DEFAULT 35,
       condition TEXT NOT NULL DEFAULT 'NM-MT',
       graded TEXT NOT NULL DEFAULT '',
       location TEXT NOT NULL DEFAULT '',
       est_value REAL,
       notes TEXT NOT NULL DEFAULT '',
+      protection TEXT NOT NULL DEFAULT 'Inner Sleeve',
+      target_protection TEXT NOT NULL DEFAULT '',
+      photo_front TEXT NOT NULL DEFAULT '',
+      photo_back TEXT NOT NULL DEFAULT '',
+      split_group TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
+
+  // Safe non-destructive migration for existing v1 databases
+  const existingCols = new Set(db.prepare('PRAGMA table_info(cards)').all().map((c) => c.name));
+  const migrations = [
+    ['players_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['teams_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['card_format', "TEXT NOT NULL DEFAULT 'Single'"],
+    ['is_plate', 'INTEGER NOT NULL DEFAULT 0'],
+    ['plate_color', "TEXT NOT NULL DEFAULT ''"],
+    ['material', "TEXT NOT NULL DEFAULT 'Standard'"],
+    ['thickness_pt', 'INTEGER NOT NULL DEFAULT 35'],
+    ['protection', "TEXT NOT NULL DEFAULT 'Inner Sleeve'"],
+    ['target_protection', "TEXT NOT NULL DEFAULT ''"],
+    ['photo_front', "TEXT NOT NULL DEFAULT ''"],
+    ['photo_back', "TEXT NOT NULL DEFAULT ''"],
+    ['split_group', "TEXT NOT NULL DEFAULT ''"]
+  ];
+  for (const [col, def] of migrations) {
+    if (!existingCols.has(col)) {
+      db.exec(`ALTER TABLE cards ADD COLUMN ${col} ${def}`);
+    }
+  }
+
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_cards_fingerprint ON cards(fingerprint);
     CREATE INDEX IF NOT EXISTS idx_cards_set ON cards(season, set_name, card_number_num, card_number);
     CREATE INDEX IF NOT EXISTS idx_cards_player ON cards(player);
     CREATE INDEX IF NOT EXISTS idx_cards_team ON cards(team);
     CREATE INDEX IF NOT EXISTS idx_cards_qty ON cards(qty);
     CREATE INDEX IF NOT EXISTS idx_cards_location ON cards(location);
+    CREATE INDEX IF NOT EXISTS idx_cards_material ON cards(material);
+    CREATE INDEX IF NOT EXISTS idx_cards_pt ON cards(thickness_pt);
     CREATE INDEX IF NOT EXISTS idx_cards_updated ON cards(updated_at DESC);
   `);
+
+  // Settings helpers
+  const getSettingStmt = db.prepare('SELECT value FROM settings WHERE key = ?');
+  const setSettingStmt = db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  );
+
+  function getSettings() {
+    const row = getSettingStmt.get('app_settings');
+    if (!row) {
+      return structuredClone(DEFAULT_SETTINGS);
+    }
+    try {
+      const parsed = JSON.parse(row.value);
+      return {
+        base_defaults: { ...DEFAULT_SETTINGS.base_defaults, ...(parsed.base_defaults || {}) },
+        protection_rules: Array.isArray(parsed.protection_rules)
+          ? parsed.protection_rules
+          : structuredClone(DEFAULT_SETTINGS.protection_rules),
+        pinned_pcs: Array.isArray(parsed.pinned_pcs) ? parsed.pinned_pcs : [],
+        supplies: parsed.supplies && typeof parsed.supplies === 'object' ? parsed.supplies : {},
+        set_stock_memory: {
+          ...DEFAULT_SETTINGS.set_stock_memory,
+          ...(parsed.set_stock_memory || {})
+        }
+      };
+    } catch {
+      return structuredClone(DEFAULT_SETTINGS);
+    }
+  }
+
+  function updateSettings(patch) {
+    const current = getSettings();
+    const next = {
+      base_defaults: patch.base_defaults
+        ? { ...current.base_defaults, ...patch.base_defaults }
+        : current.base_defaults,
+      protection_rules: Array.isArray(patch.protection_rules)
+        ? patch.protection_rules
+        : current.protection_rules,
+      pinned_pcs: Array.isArray(patch.pinned_pcs)
+        ? [...new Set(patch.pinned_pcs.map(normalizeText).filter(Boolean))]
+        : current.pinned_pcs,
+      supplies: patch.supplies && typeof patch.supplies === 'object' ? patch.supplies : current.supplies,
+      set_stock_memory:
+        patch.set_stock_memory && typeof patch.set_stock_memory === 'object'
+          ? { ...current.set_stock_memory, ...patch.set_stock_memory }
+          : current.set_stock_memory
+    };
+    setSettingStmt.run('app_settings', JSON.stringify(next));
+    return next;
+  }
+
+  function rememberSetStock(setName, material, thicknessPt) {
+    const key = normalizeKeyPart(setName);
+    if (!key || material === 'Printing Plate' || material === 'Relic / Patch') return;
+    const current = getSettings();
+    current.set_stock_memory[key] = {
+      material: material || 'Standard',
+      thickness_pt: Number(thicknessPt) || 35
+    };
+    setSettingStmt.run('app_settings', JSON.stringify(current));
+  }
 
   const stmts = {
     getById: db.prepare('SELECT * FROM cards WHERE id = ?'),
@@ -143,14 +352,22 @@ export function createCardStore(dbPath) {
     insert: db.prepare(`
       INSERT INTO cards (
         fingerprint, season, set_name, card_number, card_number_num,
-        player, team, variant, serial_number, qty,
+        player, players_json, team, teams_json, card_format,
+        variant, serial_number, qty,
         is_rookie, is_auto, is_mem, is_insert, is_pc, for_trade,
-        condition, graded, location, est_value, notes, created_at, updated_at
+        is_plate, plate_color, material, thickness_pt,
+        condition, graded, location, est_value, notes,
+        protection, target_protection, photo_front, photo_back, split_group,
+        created_at, updated_at
       ) VALUES (
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
+        ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?
       )
     `),
     incrementQty: db.prepare('UPDATE cards SET qty = qty + ?, updated_at = ? WHERE id = ?'),
@@ -159,22 +376,27 @@ export function createCardStore(dbPath) {
     updateFull: db.prepare(`
       UPDATE cards SET
         fingerprint = ?, season = ?, set_name = ?, card_number = ?, card_number_num = ?,
-        player = ?, team = ?, variant = ?, serial_number = ?, qty = ?,
+        player = ?, players_json = ?, team = ?, teams_json = ?, card_format = ?,
+        variant = ?, serial_number = ?, qty = ?,
         is_rookie = ?, is_auto = ?, is_mem = ?, is_insert = ?, is_pc = ?, for_trade = ?,
-        condition = ?, graded = ?, location = ?, est_value = ?, notes = ?, updated_at = ?
+        is_plate = ?, plate_color = ?, material = ?, thickness_pt = ?,
+        condition = ?, graded = ?, location = ?, est_value = ?, notes = ?,
+        protection = ?, target_protection = ?, photo_front = ?, photo_back = ?, split_group = ?,
+        updated_at = ?
       WHERE id = ?
     `)
   };
 
   function getCard(id) {
-    return stmts.getById.get(Number(id)) || null;
+    return hydrateCardRow(stmts.getById.get(Number(id)));
   }
 
   function addOrIncrementCard(raw, { mergeIfExists = true } = {}) {
-    const clean = sanitizeCardInput(raw);
+    const settings = getSettings();
+    const clean = sanitizeCardInput(raw, settings, { isUpdate: false });
     const now = new Date().toISOString();
 
-    if (mergeIfExists) {
+    if (mergeIfExists && !clean.split_group) {
       const existing = stmts.getByFingerprint.get(clean.fingerprint);
       if (existing) {
         const previousQty = existing.qty;
@@ -183,7 +405,7 @@ export function createCardStore(dbPath) {
           action: 'incremented',
           previousQty,
           delta: clean.qty,
-          card: stmts.getById.get(existing.id)
+          card: hydrateCardRow(stmts.getById.get(existing.id))
         };
       }
     }
@@ -195,7 +417,10 @@ export function createCardStore(dbPath) {
       clean.card_number,
       clean.card_number_num,
       clean.player,
+      clean.players_json,
       clean.team,
+      clean.teams_json,
+      clean.card_format,
       clean.variant,
       clean.serial_number,
       clean.qty,
@@ -205,28 +430,42 @@ export function createCardStore(dbPath) {
       clean.is_insert,
       clean.is_pc,
       clean.for_trade,
+      clean.is_plate,
+      clean.plate_color,
+      clean.material,
+      clean.thickness_pt,
       clean.condition,
       clean.graded,
       clean.location,
       clean.est_value,
       clean.notes,
+      clean.protection,
+      clean.target_protection,
+      clean.photo_front,
+      clean.photo_back,
+      clean.split_group,
       now,
       now
     );
+
+    if (raw.material || raw.thickness_pt) {
+      rememberSetStock(clean.set_name, clean.material, clean.thickness_pt);
+    }
 
     return {
       action: 'created',
       previousQty: 0,
       delta: clean.qty,
-      card: stmts.getById.get(Number(res.lastInsertRowid))
+      card: hydrateCardRow(stmts.getById.get(Number(res.lastInsertRowid)))
     };
   }
 
   function updateCard(id, raw) {
-    const existing = getCard(id);
+    const existing = stmts.getById.get(Number(id));
     if (!existing) return null;
+    const settings = getSettings();
     const merged = { ...existing, ...raw };
-    const clean = sanitizeCardInput(merged);
+    const clean = sanitizeCardInput(merged, settings, { isUpdate: true });
     const now = new Date().toISOString();
     stmts.updateFull.run(
       clean.fingerprint,
@@ -235,7 +474,10 @@ export function createCardStore(dbPath) {
       clean.card_number,
       clean.card_number_num,
       clean.player,
+      clean.players_json,
       clean.team,
+      clean.teams_json,
+      clean.card_format,
       clean.variant,
       clean.serial_number,
       clean.qty,
@@ -245,46 +487,94 @@ export function createCardStore(dbPath) {
       clean.is_insert,
       clean.is_pc,
       clean.for_trade,
+      clean.is_plate,
+      clean.plate_color,
+      clean.material,
+      clean.thickness_pt,
       clean.condition,
       clean.graded,
       clean.location,
       clean.est_value,
       clean.notes,
+      clean.protection,
+      clean.target_protection,
+      clean.photo_front,
+      clean.photo_back,
+      clean.split_group,
       now,
       existing.id
     );
-    return stmts.getById.get(existing.id);
+    return hydrateCardRow(stmts.getById.get(existing.id));
+  }
+
+  function splitCardCopy(id, overrides = {}) {
+    const existing = stmts.getById.get(Number(id));
+    if (!existing) return null;
+    if (existing.qty <= 1) {
+      throw new Error('Card must have quantity > 1 to split a copy.');
+    }
+    const now = new Date().toISOString();
+    const splitTag = `split-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+    db.exec('BEGIN');
+    try {
+      stmts.setQty.run(existing.qty - 1, now, existing.id);
+      const copyPayload = {
+        ...existing,
+        ...overrides,
+        qty: 1,
+        split_group: splitTag
+      };
+      const created = addOrIncrementCard(copyPayload, { mergeIfExists: false });
+      db.exec('COMMIT');
+      return {
+        original: hydrateCardRow(stmts.getById.get(existing.id)),
+        split: created.card
+      };
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   function adjustQty(id, delta, { allowDelete = false } = {}) {
-    const existing = getCard(id);
+    const existing = stmts.getById.get(Number(id));
     if (!existing) return null;
     const nextQty = existing.qty + Number(delta);
     const now = new Date().toISOString();
     if (nextQty <= 0) {
       if (!allowDelete) {
         stmts.setQty.run(1, now, existing.id);
-        return { deleted: false, previous: existing, card: stmts.getById.get(existing.id) };
+        return {
+          deleted: false,
+          previous: hydrateCardRow(existing),
+          card: hydrateCardRow(stmts.getById.get(existing.id))
+        };
       }
       stmts.deleteById.run(existing.id);
-      return { deleted: true, previous: existing, card: null };
+      return { deleted: true, previous: hydrateCardRow(existing), card: null };
     }
     stmts.setQty.run(nextQty, now, existing.id);
-    return { deleted: false, previous: existing, card: stmts.getById.get(existing.id) };
+    return {
+      deleted: false,
+      previous: hydrateCardRow(existing),
+      card: hydrateCardRow(stmts.getById.get(existing.id))
+    };
   }
 
   function deleteCard(id) {
-    const existing = getCard(id);
+    const existing = stmts.getById.get(Number(id));
     if (!existing) return null;
     stmts.deleteById.run(existing.id);
-    return existing;
+    return hydrateCardRow(existing);
   }
 
   function restoreCard(snapshot) {
     if (!snapshot || !snapshot.player) {
       throw new Error('Invalid card snapshot');
     }
-    const clean = sanitizeCardInput(snapshot);
+    const settings = getSettings();
+    const clean = sanitizeCardInput(snapshot, settings, { isUpdate: true });
     const now = new Date().toISOString();
     const res = stmts.insert.run(
       clean.fingerprint,
@@ -293,7 +583,10 @@ export function createCardStore(dbPath) {
       clean.card_number,
       clean.card_number_num,
       clean.player,
+      clean.players_json,
       clean.team,
+      clean.teams_json,
+      clean.card_format,
       clean.variant,
       clean.serial_number,
       clean.qty,
@@ -303,15 +596,24 @@ export function createCardStore(dbPath) {
       clean.is_insert,
       clean.is_pc,
       clean.for_trade,
+      clean.is_plate,
+      clean.plate_color,
+      clean.material,
+      clean.thickness_pt,
       clean.condition,
       clean.graded,
       clean.location,
       clean.est_value,
       clean.notes,
+      clean.protection,
+      clean.target_protection,
+      clean.photo_front,
+      clean.photo_back,
+      clean.split_group,
       snapshot.created_at || now,
       now
     );
-    return stmts.getById.get(Number(res.lastInsertRowid));
+    return hydrateCardRow(stmts.getById.get(Number(res.lastInsertRowid)));
   }
 
   function findMatches({ season = '', set_name = '', card_number = '', player = '', variant = '' }) {
@@ -325,7 +627,6 @@ export function createCardStore(dbPath) {
 
     const candidates = new Map();
 
-    // 1. Exact card number match inside the active season + set (highest confidence!)
     if (cn && (s || sn)) {
       const sql = `
         SELECT * FROM cards
@@ -341,24 +642,23 @@ export function createCardStore(dbPath) {
       for (const row of db.prepare(sql).all(...params)) {
         const sameVariant = normalizeKeyPart(row.variant) === v;
         candidates.set(row.id, {
-          ...row,
+          ...hydrateCardRow(row),
           match_score: sameVariant ? 100 : 85,
           match_reason: sameVariant ? 'exact' : 'same_number_other_variant'
         });
       }
     }
 
-    // 2. Player match inside active season + set
     if (p.length >= 2 && (s || sn)) {
       const sql = `
         SELECT * FROM cards
-        WHERE lower(player) LIKE ?
+        WHERE (lower(player) LIKE ? OR lower(players_json) LIKE ?)
           ${s ? 'AND lower(season) = ?' : ''}
           ${sn ? 'AND lower(set_name) = ?' : ''}
         ORDER BY updated_at DESC
         LIMIT 6
       `;
-      const params = [`%${p}%`];
+      const params = [`%${p}%`, `%${p}%`];
       if (s) params.push(s);
       if (sn) params.push(sn);
       for (const row of db.prepare(sql).all(...params)) {
@@ -366,7 +666,7 @@ export function createCardStore(dbPath) {
           const exactPlayer = normalizeKeyPart(row.player) === p;
           const sameVariant = normalizeKeyPart(row.variant) === v;
           candidates.set(row.id, {
-            ...row,
+            ...hydrateCardRow(row),
             match_score: exactPlayer && sameVariant ? 92 : 70,
             match_reason: exactPlayer ? 'same_set_player' : 'similar_player_in_set'
           });
@@ -374,15 +674,14 @@ export function createCardStore(dbPath) {
       }
     }
 
-    // 3. Fallback: exact card number + player across any set when season/set is blank
     if (!s && !sn && p.length >= 2) {
       const rows = db
-        .prepare('SELECT * FROM cards WHERE lower(player) LIKE ? ORDER BY updated_at DESC LIMIT 5')
-        .all(`%${p}%`);
+        .prepare('SELECT * FROM cards WHERE lower(player) LIKE ? OR lower(players_json) LIKE ? ORDER BY updated_at DESC LIMIT 5')
+        .all(`%${p}%`, `%${p}%`);
       for (const row of rows) {
         if (!candidates.has(row.id)) {
           candidates.set(row.id, {
-            ...row,
+            ...hydrateCardRow(row),
             match_score: 50,
             match_reason: 'player_other_set'
           });
@@ -407,7 +706,13 @@ export function createCardStore(dbPath) {
     } else if (view === 'rookies') {
       where.push('is_rookie = 1');
     } else if (view === 'hits') {
-      where.push('(is_auto = 1 OR is_mem = 1 OR serial_number != \'\')');
+      where.push("(is_auto = 1 OR is_mem = 1 OR is_plate = 1 OR serial_number != '')");
+    } else if (view === 'plates') {
+      where.push("(is_plate = 1 OR lower(material) = 'printing plate')");
+    } else if (view === 'multi') {
+      where.push("card_format != 'Single'");
+    } else if (view === 'needs_case') {
+      where.push("(target_protection != '' AND target_protection != protection)");
     } else if (view === 'pc') {
       where.push('is_pc = 1');
     }
@@ -421,12 +726,24 @@ export function createCardStore(dbPath) {
       params.push(filters.set_name);
     }
     if (filters.team) {
-      where.push('team = ?');
-      params.push(filters.team);
+      where.push('(team = ? OR teams_json LIKE ?)');
+      params.push(filters.team, `%"${filters.team}"%`);
     }
     if (filters.location) {
       where.push('location = ?');
       params.push(filters.location);
+    }
+    if (filters.material) {
+      where.push('material = ?');
+      params.push(filters.material);
+    }
+    if (filters.thickness_pt) {
+      where.push('thickness_pt = ?');
+      params.push(Number(filters.thickness_pt));
+    }
+    if (filters.protection) {
+      where.push('protection = ?');
+      params.push(filters.protection);
     }
 
     if (filters.q) {
@@ -438,18 +755,27 @@ export function createCardStore(dbPath) {
         const cleanTok = token.replace(/^#/, '');
         where.push(`(
           lower(player) LIKE ?
+          OR lower(players_json) LIKE ?
           OR lower(card_number) LIKE ?
           OR lower(set_name) LIKE ?
           OR lower(season) LIKE ?
           OR lower(team) LIKE ?
+          OR lower(teams_json) LIKE ?
           OR lower(variant) LIKE ?
           OR lower(location) LIKE ?
           OR lower(notes) LIKE ?
           OR lower(graded) LIKE ?
           OR lower(serial_number) LIKE ?
+          OR lower(material) LIKE ?
+          OR lower(protection) LIKE ?
+          OR lower(plate_color) LIKE ?
+          OR lower(card_format) LIKE ?
+          OR (CAST(thickness_pt AS TEXT) || 'pt') LIKE ?
         )`);
         const like = `%${cleanTok}%`;
-        params.push(like, like, like, like, like, like, like, like, like, like);
+        params.push(
+          like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like
+        );
       }
     }
 
@@ -463,6 +789,7 @@ export function createCardStore(dbPath) {
       number: 'COALESCE(card_number_num, 9999999), lower(card_number)',
       team: 'team',
       qty: 'qty',
+      pt: 'thickness_pt',
       value: 'COALESCE(est_value, -1)',
       location: 'lower(location)'
     };
@@ -473,12 +800,15 @@ export function createCardStore(dbPath) {
     const offset = Math.max(Number.parseInt(filters.offset ?? 0, 10) || 0, 0);
 
     const totalRow = db
-      .prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(qty), 0) AS total_qty, COALESCE(SUM(CASE WHEN qty > 1 THEN qty - 1 ELSE 0 END), 0) AS extras FROM cards ${whereSql}`)
+      .prepare(
+        `SELECT COUNT(*) AS count, COALESCE(SUM(qty), 0) AS total_qty, COALESCE(SUM(CASE WHEN qty > 1 THEN qty - 1 ELSE 0 END), 0) AS extras FROM cards ${whereSql}`
+      )
       .get(...params);
 
     const items = db
       .prepare(`SELECT * FROM cards ${whereSql} ORDER BY ${sortCol} ${dir}, id DESC LIMIT ? OFFSET ?`)
-      .all(...params, limit, offset);
+      .all(...params, limit, offset)
+      .map(hydrateCardRow);
 
     return {
       items,
@@ -499,7 +829,10 @@ export function createCardStore(dbPath) {
           SUM(CASE WHEN qty > 1 THEN 1 ELSE 0 END) AS dupe_unique_cards,
           COALESCE(SUM(CASE WHEN qty > 1 THEN qty - 1 ELSE 0 END), 0) AS extra_copies,
           SUM(CASE WHEN is_rookie = 1 THEN 1 ELSE 0 END) AS rookies,
-          SUM(CASE WHEN is_auto = 1 OR is_mem = 1 OR serial_number != '' THEN 1 ELSE 0 END) AS hits,
+          SUM(CASE WHEN is_auto = 1 OR is_mem = 1 OR is_plate = 1 OR serial_number != '' THEN 1 ELSE 0 END) AS hits,
+          SUM(CASE WHEN is_plate = 1 OR lower(material) = 'printing plate' THEN 1 ELSE 0 END) AS plates,
+          SUM(CASE WHEN card_format != 'Single' THEN 1 ELSE 0 END) AS multi_player,
+          SUM(CASE WHEN target_protection != '' AND target_protection != protection THEN 1 ELSE 0 END) AS needs_upgrade,
           SUM(CASE WHEN is_pc = 1 THEN 1 ELSE 0 END) AS pc_cards,
           SUM(CASE WHEN for_trade = 1 OR qty > 1 THEN 1 ELSE 0 END) AS trade_eligible,
           COALESCE(SUM(COALESCE(est_value, 0) * qty), 0) AS total_value,
@@ -527,31 +860,45 @@ export function createCardStore(dbPath) {
       .all()
       .map((r) => r.location);
 
-    const teams = db
-      .prepare("SELECT DISTINCT team FROM cards WHERE team != '' ORDER BY team ASC")
+    const materials = db
+      .prepare("SELECT DISTINCT material FROM cards WHERE material != '' ORDER BY material ASC")
       .all()
-      .map((r) => r.team);
+      .map((r) => r.material);
+
+    const protections = db
+      .prepare("SELECT DISTINCT protection FROM cards WHERE protection != '' ORDER BY protection ASC")
+      .all()
+      .map((r) => r.protection);
 
     const variants = db
       .prepare("SELECT DISTINCT variant FROM cards WHERE variant != '' ORDER BY variant ASC")
       .all()
       .map((r) => r.variant);
 
-    // Recent player->team map for smart autofill while typing
-    const players = db
-      .prepare(`
-        SELECT player, team, MAX(updated_at) AS last_used
-        FROM cards
-        GROUP BY lower(player)
-        ORDER BY last_used DESC
-        LIMIT 500
-      `)
-      .all()
-      .map((r) => ({ player: r.player, team: r.team }));
+    // Build distinct individual player & team facets (handles multi-player cards too!)
+    const allPlayerRows = db
+      .prepare('SELECT player, players_json, team, teams_json, updated_at FROM cards ORDER BY updated_at DESC LIMIT 2000')
+      .all();
+
+    const teamSet = new Set();
+    const playerMap = new Map();
+    for (const r of allPlayerRows) {
+      const ps = parsePlayersList(r.players_json ? JSON.parse(r.players_json || '[]') : r.player);
+      const ts = parseTeamsList(r.teams_json ? JSON.parse(r.teams_json || '[]') : r.team);
+      for (const t of ts) teamSet.add(t);
+      const defaultTeam = ts.length === 1 ? ts[0] : '';
+      for (const p of ps) {
+        const key = p.toLowerCase();
+        if (!playerMap.has(key)) {
+          playerMap.set(key, { player: p, team: defaultTeam });
+        }
+      }
+    }
 
     const recent = db
       .prepare('SELECT * FROM cards ORDER BY updated_at DESC LIMIT 6')
-      .all();
+      .all()
+      .map(hydrateCardRow);
 
     return {
       stats: {
@@ -561,14 +908,27 @@ export function createCardStore(dbPath) {
         extra_copies: stats.extra_copies || 0,
         rookies: stats.rookies || 0,
         hits: stats.hits || 0,
+        plates: stats.plates || 0,
+        multi_player: stats.multi_player || 0,
+        needs_upgrade: stats.needs_upgrade || 0,
         pc_cards: stats.pc_cards || 0,
         trade_eligible: stats.trade_eligible || 0,
         sets_count: setsCount || 0,
         total_value: Math.round((stats.total_value || 0) * 100) / 100,
         extras_value: Math.round((stats.extras_value || 0) * 100) / 100
       },
-      facets: { seasons, sets, locations, teams, variants, players },
-      recent
+      facets: {
+        seasons,
+        sets,
+        locations,
+        teams: [...teamSet].sort(),
+        materials,
+        protections,
+        variants,
+        players: [...playerMap.values()].slice(0, 600)
+      },
+      recent,
+      settings: getSettings()
     };
   }
 
@@ -583,6 +943,7 @@ export function createCardStore(dbPath) {
           COALESCE(SUM(CASE WHEN qty > 1 THEN qty - 1 ELSE 0 END), 0) AS extra_copies,
           SUM(CASE WHEN qty > 1 THEN 1 ELSE 0 END) AS dupe_unique_cards,
           SUM(CASE WHEN is_rookie = 1 THEN 1 ELSE 0 END) AS rookies,
+          SUM(CASE WHEN is_plate = 1 THEN 1 ELSE 0 END) AS plates,
           MAX(card_number_num) AS max_card_num
         FROM cards
         GROUP BY season, set_name
@@ -591,7 +952,7 @@ export function createCardStore(dbPath) {
       .all();
 
     const cardsBySetStmt = db.prepare(`
-      SELECT id, card_number, card_number_num, player, team, variant, qty, is_rookie
+      SELECT id, card_number, card_number_num, player, team, variant, qty, is_rookie, is_plate, plate_color, material, thickness_pt, protection
       FROM cards
       WHERE season = ? AND set_name = ?
       ORDER BY COALESCE(card_number_num, 9999999), lower(card_number), lower(player)
@@ -603,31 +964,225 @@ export function createCardStore(dbPath) {
     }));
   }
 
-  function bulkUpdate(ids, patch) {
+  function getPlayerPc(playerName) {
+    const needle = normalizeKeyPart(playerName);
+    if (!needle) return { player: '', cards: [], plates: {}, rainbows: [], stats: {} };
+
+    const rows = db
+      .prepare(`
+        SELECT * FROM cards
+        WHERE lower(player) LIKE ? OR lower(players_json) LIKE ?
+        ORDER BY season DESC, set_name ASC, COALESCE(card_number_num, 9999999), lower(variant)
+      `)
+      .all(`%${needle}%`, `%${needle}%`)
+      .map(hydrateCardRow);
+
+    const plateMap = { Cyan: [], Magenta: [], Yellow: [], Black: [], Unspecified: [] };
+    const rainbowGroups = new Map();
+    let totalPhysical = 0;
+    let multiCount = 0;
+    let needsUpgrade = 0;
+
+    for (const c of rows) {
+      totalPhysical += c.qty;
+      if (c.card_format !== 'Single') multiCount++;
+      if (c.needs_upgrade) needsUpgrade++;
+      if (c.is_plate || c.material === 'Printing Plate') {
+        const key = ['Cyan', 'Magenta', 'Yellow', 'Black'].includes(c.plate_color)
+          ? c.plate_color
+          : 'Unspecified';
+        plateMap[key].push(c);
+      }
+      const rKey = `${c.season || '—'} · ${c.set_name || 'Other'} · #${c.card_number || '—'}`;
+      if (!rainbowGroups.has(rKey)) {
+        rainbowGroups.set(rKey, {
+          key: rKey,
+          season: c.season,
+          set_name: c.set_name,
+          card_number: c.card_number,
+          cards: []
+        });
+      }
+      rainbowGroups.get(rKey).cards.push(c);
+    }
+
+    return {
+      player: normalizeText(playerName),
+      stats: {
+        unique: rows.length,
+        total: totalPhysical,
+        multi_player: multiCount,
+        plates:
+          plateMap.Cyan.length +
+          plateMap.Magenta.length +
+          plateMap.Yellow.length +
+          plateMap.Black.length +
+          plateMap.Unspecified.length,
+        needs_upgrade: needsUpgrade
+      },
+      plates: plateMap,
+      rainbows: [...rainbowGroups.values()],
+      cards: rows
+    };
+  }
+
+  function getNeedsSupplies() {
+    const settings = getSettings();
+    const rows = db
+      .prepare(`
+        SELECT * FROM cards
+        WHERE target_protection != '' AND target_protection != protection
+        ORDER BY target_protection ASC, thickness_pt ASC, player ASC
+      `)
+      .all()
+      .map(hydrateCardRow);
+
+    const buckets = new Map();
+    for (const c of rows) {
+      const key = `${c.target_protection} · ${c.thickness_pt}pt`;
+      if (!buckets.has(key)) {
+        buckets.set(key, {
+          key,
+          protection: c.target_protection,
+          thickness_pt: c.thickness_pt,
+          cards_count: 0,
+          on_hand: Number(settings.supplies?.[key] || 0),
+          cards: []
+        });
+      }
+      const b = buckets.get(key);
+      b.cards_count += 1;
+      b.cards.push({
+        id: c.id,
+        player: c.player,
+        season: c.season,
+        set_name: c.set_name,
+        card_number: c.card_number,
+        variant: c.variant,
+        protection: c.protection,
+        target_protection: c.target_protection,
+        thickness_pt: c.thickness_pt
+      });
+    }
+
+    return {
+      total_cards_needing_upgrade: rows.length,
+      buckets: [...buckets.values()].map((b) => ({
+        ...b,
+        shortfall: Math.max(0, b.cards_count - b.on_hand)
+      })),
+      supplies: settings.supplies || {}
+    };
+  }
+
+  function bulkUpdate(ids, patch = {}) {
     const validIds = (ids || []).map((x) => Number(x)).filter(Number.isInteger);
     if (!validIds.length) return 0;
 
-    const allowed = {};
-    if (typeof patch.location === 'string') allowed.location = normalizeText(patch.location);
-    if (typeof patch.condition === 'string' && patch.condition) allowed.condition = normalizeText(patch.condition);
-    if (typeof patch.is_pc === 'boolean' || patch.is_pc === 0 || patch.is_pc === 1) {
-      allowed.is_pc = patch.is_pc ? 1 : 0;
-    }
-    if (typeof patch.for_trade === 'boolean' || patch.for_trade === 0 || patch.for_trade === 1) {
-      allowed.for_trade = patch.for_trade ? 1 : 0;
+    const settings = getSettings();
+    let updatedCount = 0;
+
+    db.exec('BEGIN');
+    try {
+      for (const id of validIds) {
+        const existing = stmts.getById.get(id);
+        if (!existing) continue;
+        const next = { ...existing };
+
+        if (patch.season !== undefined) next.season = patch.season;
+        if (patch.set_name !== undefined) next.set_name = patch.set_name;
+        if (patch.location !== undefined) next.location = patch.location;
+        if (patch.condition !== undefined && patch.condition !== '') next.condition = patch.condition;
+        if (patch.material !== undefined && patch.material !== '') next.material = patch.material;
+        if (patch.thickness_pt !== undefined && patch.thickness_pt !== '') {
+          next.thickness_pt = Number(patch.thickness_pt);
+        }
+        if (patch.card_format !== undefined && patch.card_format !== '') {
+          next.card_format = patch.card_format;
+        }
+        if (patch.is_pc !== undefined) next.is_pc = patch.is_pc ? 1 : 0;
+        if (patch.for_trade !== undefined) next.for_trade = patch.for_trade ? 1 : 0;
+        if (patch.is_plate !== undefined) next.is_plate = patch.is_plate ? 1 : 0;
+        if (patch.plate_color !== undefined) next.plate_color = patch.plate_color;
+        if (patch.target_protection !== undefined) next.target_protection = patch.target_protection;
+
+        if (patch.apply_auto_rules) {
+          const evaluated = evaluateProtectionRules(
+            { ...next, players: parsePlayersList(next.player) },
+            settings
+          );
+          next.protection = next.graded ? 'Graded Slab' : evaluated.protection;
+        } else if (patch.protection !== undefined && patch.protection !== '') {
+          next.protection = patch.protection;
+        }
+
+        updateCard(id, next);
+        updatedCount++;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
     }
 
-    const keys = Object.keys(allowed);
-    if (!keys.length) return 0;
+    return updatedCount;
+  }
 
+  function bulkEditLines(edits = []) {
+    if (!Array.isArray(edits) || !edits.length) return 0;
+    let count = 0;
+    db.exec('BEGIN');
+    try {
+      for (const edit of edits) {
+        if (!edit || !edit.id) continue;
+        const res = updateCard(Number(edit.id), edit);
+        if (res) count++;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    return count;
+  }
+
+  function reapplyProtectionRules({ ids = null, setAsTargetOnly = false } = {}) {
+    const settings = getSettings();
+    const targetRows =
+      Array.isArray(ids) && ids.length
+        ? db
+            .prepare(`SELECT * FROM cards WHERE id IN (${ids.map(() => '?').join(',')})`)
+            .all(...ids.map(Number))
+        : db.prepare('SELECT * FROM cards').all();
+
+    let updated = 0;
     const now = new Date().toISOString();
-    const sets = keys.map((k) => `${k} = ?`).join(', ');
-    const vals = keys.map((k) => allowed[k]);
-    const placeholders = validIds.map(() => '?').join(',');
+    const stmtActual = db.prepare('UPDATE cards SET protection = ?, updated_at = ? WHERE id = ?');
+    const stmtTarget = db.prepare('UPDATE cards SET target_protection = ?, updated_at = ? WHERE id = ?');
 
-    const stmt = db.prepare(`UPDATE cards SET ${sets}, updated_at = ? WHERE id IN (${placeholders})`);
-    const info = stmt.run(...vals, now, ...validIds);
-    return info.changes;
+    db.exec('BEGIN');
+    try {
+      for (const row of targetRows) {
+        const hydrated = hydrateCardRow(row);
+        const evaluated = evaluateProtectionRules(hydrated, settings);
+        const rec = hydrated.graded ? 'Graded Slab' : evaluated.protection;
+        if (setAsTargetOnly) {
+          const targetVal = rec === hydrated.protection ? '' : rec;
+          if (targetVal !== hydrated.target_protection) {
+            stmtTarget.run(targetVal, now, hydrated.id);
+            updated++;
+          }
+        } else if (rec !== hydrated.protection) {
+          stmtActual.run(rec, now, hydrated.id);
+          updated++;
+        }
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    return updated;
   }
 
   function bulkDelete(ids) {
@@ -667,8 +1222,11 @@ export function createCardStore(dbPath) {
 
   function exportAll() {
     return db
-      .prepare('SELECT * FROM cards ORDER BY season DESC, set_name ASC, COALESCE(card_number_num, 9999999), lower(card_number), lower(player)')
-      .all();
+      .prepare(
+        'SELECT * FROM cards ORDER BY season DESC, set_name ASC, COALESCE(card_number_num, 9999999), lower(card_number), lower(player)'
+      )
+      .all()
+      .map(hydrateCardRow);
   }
 
   function close() {
@@ -677,9 +1235,12 @@ export function createCardStore(dbPath) {
 
   return {
     db,
+    getSettings,
+    updateSettings,
     getCard,
     addOrIncrementCard,
     updateCard,
+    splitCardCopy,
     adjustQty,
     deleteCard,
     restoreCard,
@@ -687,7 +1248,11 @@ export function createCardStore(dbPath) {
     listCards,
     getSummary,
     getSetsOverview,
+    getPlayerPc,
+    getNeedsSupplies,
     bulkUpdate,
+    bulkEditLines,
+    reapplyProtectionRules,
     bulkDelete,
     importCards,
     exportAll,
