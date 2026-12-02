@@ -209,7 +209,8 @@ const DEFAULT_UI_PREFS = {
   showColBox: true,
   autoHideHeader: true,
   styleQuirks: true,
-  financeMode: false
+  financeMode: false,
+  simpleMode: true
 };
 
 const ALL_CUSTOM_COLOR_VARS = [
@@ -336,6 +337,21 @@ function applyUiPrefs() {
   if (uiPrefs.financeMode) root.dataset.finance = '1';
   else delete root.dataset.finance;
 
+  const isSimple = uiPrefs.simpleMode !== false;
+  if (isSimple) root.dataset.simple = '1';
+  else delete root.dataset.simple;
+
+  const simpleBtn = $('#btn-toggle-simple-ui');
+  if (simpleBtn) {
+    simpleBtn.textContent = isSimple ? 'Simple UI' : 'Full UI';
+    simpleBtn.setAttribute('aria-pressed', String(isSimple));
+    simpleBtn.classList.toggle('is-active', isSimple);
+  }
+  const extraDetails = $('#intake-extra-details');
+  if (extraDetails) {
+    extraDetails.open = !isSimple;
+  }
+
   const table = $('#cards-table');
   if (table) {
     table.classList.toggle('hide-col-stock', !uiPrefs.showColStock);
@@ -366,6 +382,7 @@ function applyUiPrefs() {
   if ($('#opt-auto-hide-header')) $('#opt-auto-hide-header').checked = Boolean(uiPrefs.autoHideHeader);
   if ($('#opt-style-quirks')) $('#opt-style-quirks').checked = uiPrefs.styleQuirks !== false;
   if ($('#opt-finance-mode')) $('#opt-finance-mode').checked = Boolean(uiPrefs.financeMode);
+  if ($('#opt-simple-mode')) $('#opt-simple-mode').checked = uiPrefs.simpleMode !== false;
 
   if (state.cards.length) {
     $('#table-wrapper').hidden = uiPrefs.layout !== 'table';
@@ -659,7 +676,8 @@ function setupThemeControl() {
     ['#opt-col-box', 'showColBox'],
     ['#opt-auto-hide-header', 'autoHideHeader'],
     ['#opt-style-quirks', 'styleQuirks'],
-    ['#opt-finance-mode', 'financeMode']
+    ['#opt-finance-mode', 'financeMode'],
+    ['#opt-simple-mode', 'simpleMode']
   ]) {
     $(id)?.addEventListener('change', (e) => {
       uiPrefs[key] = e.target.checked;
@@ -673,6 +691,37 @@ function setupThemeControl() {
     saveUiPrefs();
     applyUiPrefs();
   });
+
+  $('#btn-toggle-simple-ui')?.addEventListener('click', () => {
+    uiPrefs.simpleMode = uiPrefs.simpleMode === false;
+    saveUiPrefs();
+    applyUiPrefs();
+    showToast(uiPrefs.simpleMode ? 'Switched to Simple / Calm UI.' : 'Switched to Full Studio UI.');
+  });
+
+  $('#btn-toggle-more-filters')?.addEventListener('click', () => {
+    const bar = $('.filter-bar');
+    if (!bar) return;
+    const expanded = bar.classList.toggle('filters-expanded');
+    const btn = $('#btn-toggle-more-filters');
+    btn.setAttribute('aria-expanded', String(expanded));
+    btn.textContent = expanded ? 'Filters ▴' : 'Filters ▾';
+  });
+
+  // Close header Tools dropdown automatically when a menu item is clicked or user clicks outside
+  const toolsMenu = $('#header-tools-menu');
+  if (toolsMenu) {
+    toolsMenu.addEventListener('click', (e) => {
+      if (e.target.closest('.menu-item')) {
+        toolsMenu.open = false;
+      }
+    });
+    document.addEventListener('click', (e) => {
+      if (toolsMenu.open && !toolsMenu.contains(e.target)) {
+        toolsMenu.open = false;
+      }
+    });
+  }
 
   for (const btn of $$('[data-layout-mode]')) {
     btn.addEventListener('click', () => {

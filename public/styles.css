@@ -3718,3 +3718,128 @@ th[aria-sort="descending"] .sort-icon::before { content: "↓"; opacity: 1; colo
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ==========================================================================
+   Clean Header Tools Menu & Simple / Calm UI Mode
+   ========================================================================== */
+.header-menu {
+  position: relative;
+}
+.header-menu > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.header-menu > summary::-webkit-details-marker { display: none; }
+
+.header-menu-panel {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 6px);
+  min-inline-size: 260px;
+  padding: 0.4rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.menu-group-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  padding: 0.35rem 0.55rem 0.15rem;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+  outline: none;
+}
+
+.menu-divider {
+  block-size: 1px;
+  background: var(--border);
+  margin: 0.25rem 0.35rem;
+}
+
+/* Collapsible intake extra details */
+.intake-extra-details {
+  border-top: 1px dashed var(--border);
+  padding-block-start: 0.45rem;
+}
+.intake-extra-summary {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  padding: 0.15rem 0;
+}
+.intake-extra-summary:hover { color: var(--accent); }
+.intake-extra-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding-block-start: 0.55rem;
+}
+
+/* Filter bar top row + expandable advanced filters */
+.filter-top-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.filter-top-row .search-box {
+  flex: 1;
+  min-inline-size: 220px;
+}
+
+/* Simple / Calm UI: hide secondary filter pills & facet selects unless expanded */
+:root[data-simple="1"] .extra-filter-pill {
+  display: none;
+}
+:root[data-simple="1"] .filter-bar.filters-expanded .extra-filter-pill {
+  display: inline-flex;
+}
+:root[data-simple="1"] #filter-selects-drawer {
+  display: none;
+}
+:root[data-simple="1"] .filter-bar.filters-expanded #filter-selects-drawer {
+  display: flex;
+}
+:root[data-simple="1"] #btn-edit-visible-lines {
+  display: none !important;
+}
+:root[data-simple="1"] .kbd-hint {
+  display: none;
+}
+:root:not([data-simple="1"]) #btn-toggle-more-filters {
+  display: none;
+}

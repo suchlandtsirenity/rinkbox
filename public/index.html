@@ -17,6 +17,7 @@
       if (ui.corners) root.dataset.corners = ui.corners;
       if (ui.styleQuirks !== false) root.dataset.quirks = '1';
       if (ui.financeMode) root.dataset.finance = '1';
+      if (ui.simpleMode !== false) root.dataset.simple = '1';
       if (ui.customColors && typeof ui.customColors === 'object') {
         Object.keys(ui.customColors).forEach(function (k) {
           if (ui.customColors[k]) root.style.setProperty(k, ui.customColors[k]);
@@ -71,24 +72,27 @@
         <button type="button" class="btn btn-secondary" id="btn-open-cmdk" title="Command Palette & Speed HUD (Ctrl+K)">
           ⌘K Jump
         </button>
-        <button type="button" class="btn btn-secondary" id="btn-open-wrapped" title="Collection Wrapped Stats & Binder Roulette">
-          Stats &amp; Roulette
+        <button type="button" class="btn btn-secondary" id="btn-toggle-simple-ui" aria-pressed="true" title="Switch between Calm Simple UI and Full Studio UI">
+          Simple UI
         </button>
-        <button type="button" class="btn btn-secondary" id="btn-open-pt-gauge" title="True-scale on-screen card thickness visualizer">
-          pt Gauge
-        </button>
-        <button type="button" class="btn btn-secondary" id="btn-open-fields" title="Add, rename, or safely remove custom card types, materials, finishes, sleeves, and cases">
-          Field Values
-        </button>
-        <button type="button" class="btn btn-secondary" id="btn-open-rules">
-          Defaults &amp; Rules
-        </button>
-        <button type="button" class="btn btn-secondary" id="btn-open-bulk">
-          Bulk Paste
-        </button>
-        <button type="button" class="btn btn-secondary" id="btn-open-tools">
-          Themes &amp; Backup
-        </button>
+        <details class="header-menu" id="header-tools-menu">
+          <summary class="btn btn-primary" aria-haspopup="menu">Tools &amp; Settings ▾</summary>
+          <div class="header-menu-panel" role="menu">
+            <div class="menu-group-label">Collection Tools</div>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-wrapped">Stats &amp; Binder Roulette <kbd>R</kbd></button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-inspector">Spot the Difference (Compare 2)</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-quicksnap">Quick-Snap Camera &amp; Crop</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-bulk">Bulk Paste Stack</button>
+            <div class="menu-divider"></div>
+            <div class="menu-group-label">Card &amp; Sleeve Setup</div>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-pt-gauge">pt Thickness Gauge Visualizer</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-rules">Base Defaults &amp; Auto-Sleeve Rules</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-fields">Manage Field Values</button>
+            <div class="menu-divider"></div>
+            <div class="menu-group-label">Appearance &amp; Data</div>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-tools">Themes, Style Systems &amp; Backup</button>
+          </div>
+        </details>
       </div>
     </div>
   </header>
@@ -182,6 +186,10 @@
           </div>
         </div>
 
+        <!-- Collapsible extra details (hidden behind a clean toggle in Simple UI, expanded in Full UI) -->
+        <details class="intake-extra-details" id="intake-extra-details">
+          <summary class="intake-extra-summary">More card details (stock, thickness, sleeves, tags, mail, serial...)</summary>
+          <div class="intake-extra-body">
         <!-- Physical stock, finish, thickness pt, sleeve, and case/holder row -->
         <div class="intake-physical-row">
           <div class="field">
@@ -287,6 +295,8 @@
             </label>
           </div>
         </div>
+          </div>
+        </details>
       </form>
 
       <!-- Live Duplicate Radar -->
@@ -344,30 +354,36 @@
 
       <!-- Filter toolbar -->
       <div class="filter-bar">
-        <div class="search-box">
-          <label for="filter-q" class="sr-only">Search cards</label>
-          <input id="filter-q" type="search" placeholder="Search player, #card, set, team, material, 55pt, plate, sleeve, box...">
+        <div class="filter-top-row">
+          <div class="search-box">
+            <label for="filter-q" class="sr-only">Search cards</label>
+            <input id="filter-q" type="search" placeholder="Search player, #card, set, team, material, 55pt, plate, sleeve, box...">
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-more-filters" aria-expanded="false">
+            Filters ▾
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-filters" hidden>Reset</button>
         </div>
 
         <div class="filter-pills" id="quick-filter-pills" role="group" aria-label="Quick filters">
           <button type="button" class="filter-pill is-active" data-view="all">All</button>
-          <button type="button" class="filter-pill" data-view="incoming">✉ Incoming <span id="pill-incoming-count"></span></button>
-          <button type="button" class="filter-pill" data-view="want">☆ Want List <span id="pill-want-count"></span></button>
-          <button type="button" class="filter-pill" data-view="fav">♥ Favourites</button>
-          <button type="button" class="filter-pill" data-view="sentimental">✦ Sentimental</button>
-          <button type="button" class="filter-pill" data-view="blah">~ Blah</button>
           <button type="button" class="filter-pill" data-view="dupes">Dupes (2+)</button>
-          <button type="button" class="filter-pill" data-view="rookies">Rookies</button>
-          <button type="button" class="filter-pill" data-view="hits">Hits</button>
-          <button type="button" class="filter-pill" data-view="plates">Plates 1/1</button>
-          <button type="button" class="filter-pill" data-view="multi">Multi-Player</button>
-          <button type="button" class="filter-pill" data-view="grade_candidates">⬡ Grade Prep</button>
-          <button type="button" class="filter-pill" data-view="needs_case">Needs Case</button>
           <button type="button" class="filter-pill" data-view="pc">PC</button>
-          <button type="button" class="filter-pill" data-view="trade">For Trade</button>
+          <button type="button" class="filter-pill" data-view="fav">♥ Favourites</button>
+          <button type="button" class="filter-pill" data-view="incoming">✉ Incoming <span id="pill-incoming-count"></span></button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="want">☆ Want List <span id="pill-want-count"></span></button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="sentimental">✦ Sentimental</button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="blah">~ Blah</button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="rookies">Rookies</button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="hits">Hits</button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="plates">Plates 1/1</button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="multi">Multi-Player</button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="grade_candidates">⬡ Grade Prep</button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="needs_case">Needs Case</button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="trade">For Trade</button>
         </div>
 
-        <div class="filter-selects">
+        <div class="filter-selects" id="filter-selects-drawer">
           <select id="filter-season" aria-label="Filter by season"><option value="">All seasons</option></select>
           <select id="filter-family" aria-label="Filter by product line"><option value="">All product lines</option></select>
           <select id="filter-set" aria-label="Filter by set"><option value="">All sets</option></select>
@@ -375,7 +391,6 @@
           <select id="filter-material" aria-label="Filter by material"><option value="">All stocks</option></select>
           <select id="filter-protection" aria-label="Filter by protection"><option value="">All sleeves/cases</option></select>
           <select id="filter-location" aria-label="Filter by box or binder"><option value="">All boxes</option></select>
-          <button type="button" class="btn btn-ghost" id="btn-reset-filters" hidden>Reset</button>
         </div>
       </div>
 
@@ -396,8 +411,6 @@
       <div class="table-meta-bar">
         <p id="results-summary">0 cards</p>
         <div class="meta-bar-right">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-open-inspector" title="Compare any 2 cards side-by-side (great for patches, autos & Not-a-Dupe cards)">Compare 2</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-open-quicksnap" title="Rapid camera / photo snap queue with auto-crop & rotate">Quick-Snap</button>
           <div class="layout-switch" role="group" aria-label="Display layout">
             <button type="button" class="layout-btn is-active" data-layout-mode="table" aria-pressed="true" title="Ledger table view">Table</button>
             <button type="button" class="layout-btn" data-layout-mode="grid" aria-pressed="false" title="Visual card gallery">Gallery</button>
@@ -1375,6 +1388,7 @@
       <section class="tools-section">
         <h3>Visible Table Columns &amp; UX Options</h3>
         <div class="chip-group" role="group" aria-label="Table columns and behavior">
+          <label class="toggle-chip"><input type="checkbox" id="opt-simple-mode" checked><span>Simple / Calm UI (tuck advanced controls)</span></label>
           <label class="toggle-chip"><input type="checkbox" id="opt-col-stock" checked><span>Show Stock &amp; pt</span></label>
           <label class="toggle-chip"><input type="checkbox" id="opt-col-prot" checked><span>Show Protection</span></label>
           <label class="toggle-chip"><input type="checkbox" id="opt-col-box" checked><span>Show Box / Cond.</span></label>
