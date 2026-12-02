@@ -387,6 +387,29 @@ export function createCardStore(dbPath) {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS rip_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      product TEXT NOT NULL DEFAULT '',
+      cost REAL,
+      date TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      card_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS checklists (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      player TEXT NOT NULL DEFAULT '',
+      season TEXT NOT NULL DEFAULT '',
+      set_name TEXT NOT NULL DEFAULT '',
+      items_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   // Safe non-destructive migration for existing v1 databases
@@ -497,7 +520,11 @@ export function createCardStore(dbPath) {
   function getSettings() {
     const row = getSettingStmt.get('app_settings');
     if (!row) {
-      return structuredClone(DEFAULT_SETTINGS);
+      return {
+        ...structuredClone(DEFAULT_SETTINGS),
+        smart_folders: [],
+        box_capacities: {}
+      };
     }
     try {
       const parsed = JSON.parse(row.value);
@@ -525,13 +552,19 @@ export function createCardStore(dbPath) {
         rainbows: Array.isArray(parsed.rainbows) ? parsed.rainbows : [],
         binders: Array.isArray(parsed.binders) ? parsed.binders : [],
         box_codes: parsed.box_codes && typeof parsed.box_codes === 'object' ? parsed.box_codes : {},
+        smart_folders: Array.isArray(parsed.smart_folders) ? parsed.smart_folders : [],
+        box_capacities: parsed.box_capacities && typeof parsed.box_capacities === 'object' ? parsed.box_capacities : {},
         set_stock_memory: {
           ...DEFAULT_SETTINGS.set_stock_memory,
           ...(parsed.set_stock_memory || {})
         }
       };
     } catch {
-      return structuredClone(DEFAULT_SETTINGS);
+      return {
+        ...structuredClone(DEFAULT_SETTINGS),
+        smart_folders: [],
+        box_capacities: {}
+      };
     }
   }
 
@@ -547,6 +580,20 @@ export function createCardStore(dbPath) {
     }
     if (Array.isArray(patch.sig_variations)) {
       nextFieldLists.sig_variations = [...new Set(patch.sig_variations.map(normalizeText).filter(Boolean))];
+    }
+    const nextBoxCaps =
+      patch.box_capacities && typeof patch.box_capacities === 'object'
+        ? { ...(current.box_capacities || {}) }
+        : current.box_capacities || {};
+    if (patch.box_capacities && typeof patch.box_capacities === 'object') {
+      for (const [loc, rawCap] of Object.entries(patch.box_capacities)) {
+        const cleanLoc = normalizeText(loc);
+        if (!cleanLoc) continue;
+        const capNum = Number.parseInt(rawCap, 10);
+        if (Number.isFinite(capNum) && capNum > 0) {
+          nextBoxCaps[cleanLoc] = capNum;
+        }
+      }
     }
     const next = {
       base_defaults: patch.base_defaults
@@ -571,6 +618,8 @@ export function createCardStore(dbPath) {
         patch.box_codes && typeof patch.box_codes === 'object'
           ? { ...(current.box_codes || {}), ...patch.box_codes }
           : current.box_codes || {},
+      smart_folders: Array.isArray(patch.smart_folders) ? patch.smart_folders : current.smart_folders || [],
+      box_capacities: nextBoxCaps,
       set_stock_memory:
         patch.set_stock_memory && typeof patch.set_stock_memory === 'object'
           ? { ...current.set_stock_memory, ...patch.set_stock_memory }
@@ -1125,6 +1174,55 @@ export function createCardStore(dbPath) {
       return {
         original: hydrateCardRow(stmts.getById.get(existing.id)),
         split: created.card
+      };
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  function keepBestCopy(id) {
+    const existing = stmts.getById.get(Number(id));
+    if (!existing) return null;
+    if (existing.qty <= 1) {
+      throw Object.assign(new Error('Card must have quantity > 1 to keep best copy.'), { status: 400 });
+    }
+    const now = new Date().toISOString();
+    const splitTag = `pc-keeper-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const remainingQty = existing.qty - 1;
+
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE cards SET qty = ?, for_trade = 1, updated_at = ? WHERE id = ?').run(
+        remainingQty,
+        now,
+        existing.id
+      );
+      addCardHistory(
+        existing.id,
+        `Keep Best Copy: split 1 PC keeper; remaining ×${remainingQty} marked For Trade`,
+        now
+      );
+
+      const keeperPayload = {
+        ...existing,
+        qty: 1,
+        is_pc: 1,
+        for_trade: 0,
+        distinct_reason: 'PC Keeper (Best Copy)',
+        split_group: splitTag
+      };
+      const created = addOrIncrementCard(keeperPayload, { mergeIfExists: false });
+      addCardHistory(
+        created.card.id,
+        `Keep Best Copy: split from card #${existing.id} as PC Keeper (Best Copy)`,
+        now
+      );
+
+      db.exec('COMMIT');
+      return {
+        keeper: hydrateCardRow(stmts.getById.get(created.card.id)),
+        tradeCopy: hydrateCardRow(stmts.getById.get(existing.id))
       };
     } catch (err) {
       db.exec('ROLLBACK');
@@ -2537,6 +2635,324 @@ export function createCardStore(dbPath) {
     return hydrateCardRow(row);
   }
 
+  // --- Box Capacity Overview (35pt Equivalents) ---
+  function getBoxCapacityOverview() {
+    const settings = getSettings();
+    const capacities = settings.box_capacities || {};
+    const rows = db
+      .prepare("SELECT location, qty, thickness_pt FROM cards WHERE location != '' ORDER BY location ASC")
+      .all();
+
+    const byLoc = new Map();
+    for (const r of rows) {
+      const loc = r.location;
+      if (!byLoc.has(loc)) {
+        byLoc.set(loc, {
+          location: loc,
+          card_count: 0,
+          total_qty: 0,
+          used_35pt_equiv: 0,
+          thick_cards: 0
+        });
+      }
+      const b = byLoc.get(loc);
+      const qty = Number(r.qty) || 1;
+      const pt = Number(r.thickness_pt) || 35;
+      b.card_count += 1;
+      b.total_qty += qty;
+      b.used_35pt_equiv += qty * Math.max(1, pt / 35);
+      if (pt >= 55) b.thick_cards += 1;
+    }
+
+    const boxes = [...byLoc.values()].map((b) => {
+      const rawCap = Number(capacities[b.location]);
+      const capacity_35pt = Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 400;
+      const used_35pt_equiv = Math.round(b.used_35pt_equiv * 10) / 10;
+      const pct_full = capacity_35pt > 0 ? Math.round((used_35pt_equiv / capacity_35pt) * 100) : 0;
+      return {
+        location: b.location,
+        card_count: b.card_count,
+        total_qty: b.total_qty,
+        used_35pt_equiv,
+        thick_cards: b.thick_cards,
+        capacity_35pt,
+        pct_full
+      };
+    });
+
+    return { boxes, box_capacities: capacities };
+  }
+
+  // --- Rip Sessions ---
+  function hydrateRipSessionRow(row) {
+    if (!row) return null;
+    let cardIds = [];
+    try {
+      const parsed = JSON.parse(row.card_ids_json || '[]');
+      if (Array.isArray(parsed)) {
+        cardIds = parsed.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0);
+      }
+    } catch {
+      cardIds = [];
+    }
+
+    const cards = [];
+    for (const cid of cardIds) {
+      const c = stmts.getById.get(cid);
+      if (c) cards.push(hydrateCardRow(c));
+    }
+
+    const total_pulled = cards.length;
+    const dupes = cards.filter((c) => (c.qty || 1) > 1).length;
+    const pc_hits = cards.filter((c) => Boolean(c.is_pc)).length;
+    const hits_count = cards.filter(
+      (c) => Boolean(c.is_auto || c.is_mem || c.is_plate || (c.serial_number && c.serial_number.trim() !== ''))
+    ).length;
+    const est_total = Math.round(cards.reduce((sum, c) => sum + (Number(c.est_value) || 0), 0) * 100) / 100;
+
+    return {
+      id: row.id,
+      name: row.name,
+      product: row.product,
+      cost: row.cost,
+      date: row.date,
+      notes: row.notes,
+      card_ids: cardIds,
+      cards,
+      stats: {
+        total_pulled,
+        dupes,
+        pc_hits,
+        hits_count,
+        est_total
+      },
+      total_pulled,
+      dupes,
+      pc_hits,
+      hits_count,
+      est_total,
+      created_at: row.created_at,
+      updated_at: row.updated_at
+    };
+  }
+
+  function listRipSessions() {
+    const rows = db.prepare('SELECT * FROM rip_sessions ORDER BY date DESC, updated_at DESC, id DESC').all();
+    return { sessions: rows.map(hydrateRipSessionRow) };
+  }
+
+  function saveRipSession(raw = {}) {
+    const today = new Date().toISOString().slice(0, 10);
+    const name = normalizeText(raw.name) || `Rip Session (${today})`;
+    const product = normalizeText(raw.product);
+    const date = normalizeText(raw.date) || today;
+    const notes = normalizeText(raw.notes);
+    let cost = null;
+    if (raw.cost !== '' && raw.cost !== null && raw.cost !== undefined) {
+      const parsed = Number.parseFloat(String(raw.cost).replace(/[$,]/g, ''));
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        cost = Math.round(parsed * 100) / 100;
+      }
+    }
+    const cardIds = [
+      ...new Set(
+        (Array.isArray(raw.card_ids) ? raw.card_ids : [])
+          .map((n) => Number(n))
+          .filter((n) => Number.isInteger(n) && n > 0)
+      )
+    ];
+    const card_ids_json = JSON.stringify(cardIds);
+    const now = new Date().toISOString();
+
+    if (raw.id) {
+      const existing = db.prepare('SELECT * FROM rip_sessions WHERE id = ?').get(Number(raw.id));
+      if (!existing) return null;
+      db.prepare(
+        'UPDATE rip_sessions SET name = ?, product = ?, cost = ?, date = ?, notes = ?, card_ids_json = ?, updated_at = ? WHERE id = ?'
+      ).run(name, product, cost, date, notes, card_ids_json, now, existing.id);
+      return hydrateRipSessionRow(db.prepare('SELECT * FROM rip_sessions WHERE id = ?').get(existing.id));
+    }
+
+    const res = db
+      .prepare(
+        'INSERT INTO rip_sessions (name, product, cost, date, notes, card_ids_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(name, product, cost, date, notes, card_ids_json, now, now);
+    return hydrateRipSessionRow(db.prepare('SELECT * FROM rip_sessions WHERE id = ?').get(Number(res.lastInsertRowid)));
+  }
+
+  function deleteRipSession(id) {
+    const existing = db.prepare('SELECT * FROM rip_sessions WHERE id = ?').get(Number(id));
+    if (!existing) return null;
+    db.prepare('DELETE FROM rip_sessions WHERE id = ?').run(existing.id);
+    return hydrateRipSessionRow(existing);
+  }
+
+  // --- Checklists (Live DB Match & Completion %) ---
+  function matchChecklistItemToCards(item, checklist, allCards) {
+    const effSeason = normalizeKeyPart(item.season || checklist.season);
+    const effSet = normalizeKeyPart(item.set_name || checklist.set_name);
+    const effPlayer = normalizeKeyPart(item.player || checklist.player);
+    const effNum = normalizeKeyPart(normalizeCardNumber(item.card_number));
+    const effVariant = normalizeKeyPart(item.variant || 'Base');
+
+    if (!effPlayer && !effNum) return null;
+
+    const statusRank = { Owned: 3, Incoming: 2, Want: 1 };
+    let best = null;
+    let bestScore = -1;
+
+    for (const c of allCards) {
+      if (effSeason && c.season && normalizeKeyPart(c.season) !== effSeason) continue;
+      if (effSet && c.set_name) {
+        const cSet = normalizeKeyPart(c.set_name);
+        if (cSet !== effSet && !cSet.includes(effSet) && !effSet.includes(cSet)) continue;
+      }
+
+      const cNum = normalizeKeyPart(normalizeCardNumber(c.card_number));
+      const numMatch = Boolean(effNum && cNum && cNum === effNum);
+      if (effNum && !numMatch) continue;
+
+      const cPlayer = normalizeKeyPart(c.player);
+      const playerMatch =
+        !effPlayer ||
+        cPlayer === effPlayer ||
+        cPlayer.includes(effPlayer) ||
+        effPlayer.includes(cPlayer) ||
+        (c.players || []).some((p) => {
+          const pk = normalizeKeyPart(p);
+          return pk === effPlayer || pk.includes(effPlayer) || effPlayer.includes(pk);
+        });
+      if (!playerMatch) continue;
+
+      const cVar = normalizeKeyPart(c.variant || 'Base');
+      const cSub = normalizeKeyPart(c.subset || '');
+      let variantScore = 0;
+      if (effVariant && effVariant !== 'base') {
+        if (cVar === effVariant || cSub === effVariant) {
+          variantScore = 30;
+        } else if (cVar.includes(effVariant) || cSub.includes(effVariant)) {
+          variantScore = 20;
+        } else if (effVariant === 'young guns' && c.is_rookie && (cVar.includes('yg') || cSub.includes('young guns'))) {
+          variantScore = 25;
+        } else if (effVariant === 'rookie' && c.is_rookie) {
+          variantScore = 15;
+        } else {
+          continue;
+        }
+      } else {
+        variantScore = cVar === 'base' ? 20 : 5;
+      }
+
+      const rank = statusRank[c.status || 'Owned'] || 1;
+      const score = rank * 100 + variantScore + (numMatch ? 10 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+
+    return best;
+  }
+
+  function hydrateChecklistRow(row, allCards = null) {
+    if (!row) return null;
+    const cards = allCards || db.prepare('SELECT * FROM cards').all().map(hydrateCardRow);
+    let rawItems = [];
+    try {
+      const parsed = JSON.parse(row.items_json || '[]');
+      if (Array.isArray(parsed)) rawItems = parsed;
+    } catch {
+      rawItems = [];
+    }
+
+    const items = rawItems.map((it) => {
+      const matched = matchChecklistItemToCards(it, row, cards);
+      return {
+        ...it,
+        status: matched ? matched.status || 'Owned' : 'Missing',
+        card: matched || null
+      };
+    });
+
+    const total = items.length;
+    const owned = items.filter((i) => i.status === 'Owned').length;
+    const incoming = items.filter((i) => i.status === 'Incoming').length;
+    const want = items.filter((i) => i.status === 'Want').length;
+    const missing = Math.max(0, total - owned - incoming - want);
+    const completion_pct = total ? Math.round((owned / total) * 100) : 0;
+
+    return {
+      id: row.id,
+      name: row.name,
+      player: row.player,
+      season: row.season,
+      set_name: row.set_name,
+      items,
+      stats: {
+        total,
+        owned,
+        incoming,
+        want,
+        missing,
+        pct: completion_pct,
+        completion_pct
+      },
+      completion_pct,
+      created_at: row.created_at,
+      updated_at: row.updated_at
+    };
+  }
+
+  function listChecklists() {
+    const rows = db.prepare('SELECT * FROM checklists ORDER BY updated_at DESC, id DESC').all();
+    const allCards = rows.length ? db.prepare('SELECT * FROM cards').all().map(hydrateCardRow) : [];
+    return { checklists: rows.map((r) => hydrateChecklistRow(r, allCards)) };
+  }
+
+  function saveChecklist({ id, name = '', player = '', season = '', set_name = '', items = [] } = {}) {
+    const cleanName = normalizeText(name) || normalizeText([season, set_name, player].filter(Boolean).join(' ')) || 'Checklist';
+    const cleanPlayer = normalizeText(player);
+    const cleanSeason = normalizeText(season);
+    const cleanSetName = normalizeText(set_name);
+    const cleanItems = (Array.isArray(items) ? items : [])
+      .filter((it) => it && (normalizeText(it.player) || normalizeCardNumber(it.card_number)))
+      .map((it) => ({
+        card_number: normalizeCardNumber(it.card_number),
+        player: normalizeText(it.player),
+        team: normalizeText(it.team),
+        season: normalizeText(it.season),
+        set_name: normalizeText(it.set_name),
+        variant: normalizeText(it.variant) || 'Base',
+        raw: normalizeText(it.raw)
+      }));
+    const items_json = JSON.stringify(cleanItems);
+    const now = new Date().toISOString();
+
+    if (id) {
+      const existing = db.prepare('SELECT * FROM checklists WHERE id = ?').get(Number(id));
+      if (!existing) return null;
+      db.prepare(
+        'UPDATE checklists SET name = ?, player = ?, season = ?, set_name = ?, items_json = ?, updated_at = ? WHERE id = ?'
+      ).run(cleanName, cleanPlayer, cleanSeason, cleanSetName, items_json, now, existing.id);
+      return hydrateChecklistRow(db.prepare('SELECT * FROM checklists WHERE id = ?').get(existing.id));
+    }
+
+    const res = db
+      .prepare(
+        'INSERT INTO checklists (name, player, season, set_name, items_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(cleanName, cleanPlayer, cleanSeason, cleanSetName, items_json, now, now);
+    return hydrateChecklistRow(db.prepare('SELECT * FROM checklists WHERE id = ?').get(Number(res.lastInsertRowid)));
+  }
+
+  function deleteChecklist(id) {
+    const existing = db.prepare('SELECT * FROM checklists WHERE id = ?').get(Number(id));
+    if (!existing) return null;
+    db.prepare('DELETE FROM checklists WHERE id = ?').run(existing.id);
+    return hydrateChecklistRow(existing);
+  }
+
   function close() {
     db.close();
   }
@@ -2556,6 +2972,7 @@ export function createCardStore(dbPath) {
     setCardStatus,
     toggleCardFlags,
     splitCardCopy,
+    keepBestCopy,
     adjustQty,
     deleteCard,
     restoreCard,
@@ -2570,12 +2987,19 @@ export function createCardStore(dbPath) {
     saveBinders,
     assignBinderSlot,
     getBoxLabels,
+    getBoxCapacityOverview,
     getRainbowsOverview,
     saveRainbows,
     listTradeSessions,
     saveTradeSession,
     deleteTradeSession,
     completeTradeSession,
+    listRipSessions,
+    saveRipSession,
+    deleteRipSession,
+    listChecklists,
+    saveChecklist,
+    deleteChecklist,
     getCollectionWrapped,
     getRandomCard,
     bulkUpdate,

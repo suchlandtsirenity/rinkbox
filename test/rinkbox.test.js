@@ -1048,3 +1048,162 @@ test('Rainbows, Visual Binder Map (with swap), Box Labels, Trade Sessions, Wrapp
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('v3 features: Keep Best Copy, Box Capacity, Smart Folders, Rip Sessions, Checklist Parser, AI status & Rolling Backups', async () => {
+  const tmpBackups = fs.mkdtempSync(path.join(os.tmpdir(), 'rinkbox-backups-'));
+  const { server, store } = createAppServer({ dbPath: ':memory:', backupsDir: tmpBackups });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. AI status endpoint (graceful 503 when GEMINI_API_KEY is unset)
+    const aiStat = await fetch(`${base}/api/ai/status`);
+    assert.equal(aiStat.status, 200);
+    const aiStatJson = await aiStat.json();
+    assert.equal(typeof aiStatJson.configured, 'boolean');
+    assert.ok(aiStatJson.model);
+
+    if (!aiStatJson.configured) {
+      const scanNoKey = await fetch(`${base}/api/ai/scan-card`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=' })
+      });
+      assert.equal(scanNoKey.status, 503);
+    }
+
+    // 2. Seed cards for Keep Best Copy, Box Capacity, Rip Sessions, and Checklist Matching
+    const cDupe = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Series 2',
+      card_number: '462',
+      player: 'Connor Zary',
+      team: 'CGY',
+      variant: 'Young Guns',
+      thickness_pt: 35,
+      qty: 3,
+      est_value: 25,
+      location: 'Box A'
+    }).card;
+
+    const cThick = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'Upper Deck Premier',
+      card_number: 'QT-1',
+      player: 'Connor Zary / Nazem Kadri',
+      team: 'CGY',
+      variant: 'Quad Tag',
+      thickness_pt: 180,
+      is_mem: 1,
+      is_pc: 1,
+      qty: 1,
+      est_value: 150,
+      location: 'Box A'
+    }).card;
+
+    // 3. Keep Best Copy splits 1 PC Keeper & marks remainder For Trade
+    const kbRes = await fetch(`${base}/api/cards/${cDupe.id}/keep-best`, { method: 'POST' });
+    assert.equal(kbRes.status, 201);
+    const kbData = await kbRes.json();
+    assert.equal(kbData.keeper.qty, 1);
+    assert.equal(kbData.keeper.is_pc, 1);
+    assert.equal(kbData.keeper.for_trade, 0);
+    assert.equal(kbData.tradeCopy.qty, 2);
+    assert.equal(kbData.tradeCopy.for_trade, 1);
+
+    // Calling Keep Best Copy on qty=1 returns 400
+    const kbErr = await fetch(`${base}/api/cards/${kbData.keeper.id}/keep-best`, { method: 'POST' });
+    assert.equal(kbErr.status, 400);
+
+    // 4. pt-weighted Box Capacity Tracker
+    const capPut = await fetch(`${base}/api/box-capacity`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ capacities: { 'Box A': 100 } })
+    });
+    assert.equal(capPut.status, 200);
+    const capGet = await (await fetch(`${base}/api/box-capacity`)).json();
+    const boxA = capGet.boxes.find((b) => b.location === 'Box A');
+    assert.ok(boxA);
+    assert.equal(boxA.capacity_35pt, 100);
+    assert.equal(boxA.thick_cards, 1);
+    assert.ok(boxA.used_35pt_equiv >= 8); // 3x 35pt (3) + 1x 180pt (~5.14)
+
+    // 5. Smart Folders save & read
+    const sfPut = await fetch(`${base}/api/smart-folders`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        folders: [{ id: 'sf-1', name: 'Zary PC', filters: { q: 'Connor Zary', view: 'pc' } }]
+      })
+    });
+    assert.equal(sfPut.status, 200);
+    const sfGet = await (await fetch(`${base}/api/smart-folders`)).json();
+    assert.equal(sfGet.folders.length, 1);
+    assert.equal(sfGet.folders[0].name, 'Zary PC');
+
+    // 6. Box Break / Rip Session Logger
+    const ripRes = await fetch(`${base}/api/rip-sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: '23-24 UD S2 Hobby Box #1',
+        product: 'Upper Deck Series 2 Hobby',
+        cost: 145,
+        date: '2026-12-02',
+        card_ids: [kbData.keeper.id, cThick.id]
+      })
+    });
+    assert.equal(ripRes.status, 201);
+    const ripList = await (await fetch(`${base}/api/rip-sessions`)).json();
+    assert.equal(ripList.sessions.length, 1);
+    assert.equal(ripList.sessions[0].stats.pc_hits, 2);
+
+    // 7. Master Checklist Importer (parse + live Owned/Missing matching)
+    const chkRes = await fetch(`${base}/api/checklists/parse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: '23-24 UD S2 Young Guns Mini',
+        season: '2023-24',
+        set_name: 'Upper Deck Series 2',
+        text: [
+          '462 Connor Zary - Calgary Flames',
+          '451 Connor Bedard - Chicago Blackhawks'
+        ].join('\n')
+      })
+    });
+    assert.equal(chkRes.status, 201);
+    const { checklist } = await chkRes.json();
+    assert.equal(checklist.stats.total, 2);
+    assert.equal(checklist.stats.owned, 1);
+    assert.equal(checklist.stats.missing, 1);
+
+    // 8. Rolling Auto-Snapshots (creates up to 6, prunes to 5, and restores cleanly)
+    let latestFilename = '';
+    for (let i = 0; i < 6; i++) {
+      const bRes = await fetch(`${base}/api/backups`, { method: 'POST' });
+      assert.equal(bRes.status, 201);
+      const bJson = await bRes.json();
+      latestFilename = bJson.backup.filename;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const bList = await (await fetch(`${base}/api/backups`)).json();
+    assert.equal(bList.backups.length, 5);
+
+    // Wipe cards and restore from snapshot
+    store.bulkDelete(store.exportAll().map((c) => c.id));
+    assert.equal(store.exportAll().length, 0);
+    const restRes = await fetch(`${base}/api/backups/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: latestFilename })
+    });
+    assert.equal(restRes.status, 200);
+    assert.equal(store.exportAll().length, 3);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpBackups, { recursive: true, force: true });
+  }
+});

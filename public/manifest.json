@@ -1,0 +1,18 @@
+{
+  "name": "RinkBox — Hockey Card Inventory Studio",
+  "short_name": "RinkBox",
+  "description": "Fast, local-first hockey card inventory manager for large collections, duplicates, rip sessions, checklists, and AI card scanning.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d1b2a",
+  "theme_color": "#0d1b2a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

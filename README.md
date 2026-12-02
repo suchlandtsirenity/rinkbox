@@ -25,6 +25,20 @@ npm run start:lan
 ```
 RinkBox prints your local Wi-Fi URL (e.g. `http://192.168.1.42:3480`). Photos snapped via **Quick-Snap** save directly to your computer's `data/photos/` folder.
 
+### Install as a Local Desktop App (Linux)
+Want RinkBox in your application launcher as a clean, chromeless desktop window?
+```bash
+./scripts/install-desktop.sh
+```
+This installs a `.desktop` shortcut pointing to `scripts/rinkbox-app.sh`, which auto-starts the local Node server if needed and opens RinkBox in standalone app mode (`--app=http://127.0.0.1:3480`) with zero Electron bloat.
+
+### Optional: Gemini Photo-to-Card AI Scanner
+To enable **Tools & Settings → AI Photo-to-Card Scanner** (Human-in-the-Loop card extraction + Duplicate Radar check):
+```bash
+GEMINI_API_KEY="your-key-here" npm start
+```
+RinkBox remains 100% offline and functional without an API key — the AI scanner is strictly opt-in.
+
 ### Run Tests
 ```bash
 npm test
@@ -56,6 +70,10 @@ npm test
 - **Views & Visual Tools**: Switch between **Table**, **Gallery**, and **Showcase** (horizontal filmstrip with bottom info dock), compare any 2 cards in **Spot the Difference**, snap/rotate/auto-crop photos in **Quick-Snap**, and explore **Collection Wrapped Stats & Binder Roulette**.
 - **Condition Flaws, Grading Prep & Optional Finance Mode**: Track surface flaws, flag grading candidates (`PSA`, `BGS`, `TAG`, `KSA`, `SGC`, `CGC`), and optionally enable **Finance Mode** (`Paid $`, `Source`, Net P/L) in Themes & Options.
 - **Guarded Field Values Manager**: Add custom Card Types, Materials, Finishes, Patch Types, Signature Variations, Sleeves, or Cases — with `409` delete protection against orphan data and atomic Rename/Merge.
+- **Smart Folders, Keep Best Copy & Box Capacity Tracker**: Save custom filter combos as 1-click Smart Folders, split out 1 PC Keeper copy while flagging extra dupes For Trade, and monitor `pt`-weighted box capacity (`400`/`800`/`3200`-ct).
+- **Box Break / Rip Session Logger & Master Checklist Importer**: Log hobby box / blaster rip sessions with hit recaps, and paste raw Beckett/TCDB/Cardboard Connection checklists to track Owned vs Missing across sets.
+- **Rolling Auto-Backups (`data/backups/`)**: Create rolling JSON snapshots (automatically keeping the latest 5) with 1-click restore.
+- **Tactile 3D Holographic Foil Tilt**: Subtle pointer-reactive 3D foil tilt on Holo/Refractor/Chrome cards in Gallery & Showcase (automatically disabled when `prefers-reduced-motion` is enabled).
 
 ### Style Systems & Token Forge Compatibility
 - **5 Whole Style Systems** (independent of color palette): *Rink Ledger*, *90s Card Shop*, *Arena Glass*, *Vintage Binder*, and *Pro Grader*, each with optional signature layout quirks (retro corner stickers, 3-ring binder holes, slab headers, foil sheen).

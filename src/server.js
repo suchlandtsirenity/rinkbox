@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCardStore, buildFingerprint, sanitizeCardInput } from './db.js';
 import { parseQuickLines, cardsToCsv, parseCsv } from './parser.js';
+import { getAiStatus, scanCardPhoto } from './gemini-scanner.js';
+import { parseChecklistText } from './checklist-parser.js';
 import { SAMPLE_CARDS } from './sample-data.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -104,8 +106,175 @@ function saveBase64Photo(photosDir, cardId, side, dataUrl) {
   return filename;
 }
 
-export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_PHOTOS_DIR } = {}) {
+const SNAPSHOT_FILE_RE = /^rinkbox-snapshot-[A-Za-z0-9_-]+\.json$/;
+const MAX_SNAPSHOTS = 5;
+
+function createBackupManager(store, initialDir) {
+  let dir = initialDir || null;
+  let tempDirCreated = false;
+
+  function ensureDir() {
+    if (!dir) {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rinkbox-backups-'));
+      tempDirCreated = true;
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  function listSnapshots() {
+    if (!dir || !fs.existsSync(dir)) return [];
+    const files = fs
+      .readdirSync(dir)
+      .filter((f) => SNAPSHOT_FILE_RE.test(f))
+      .map((filename) => {
+        const full = path.join(dir, filename);
+        const stat = fs.statSync(full);
+        let cardCount = null;
+        let createdAt = stat.mtime.toISOString();
+        try {
+          const parsed = JSON.parse(fs.readFileSync(full, 'utf-8'));
+          if (typeof parsed.count === 'number') cardCount = parsed.count;
+          else if (Array.isArray(parsed.cards)) cardCount = parsed.cards.length;
+          if (parsed.created_at) createdAt = parsed.created_at;
+        } catch {
+          // ignore malformed metadata
+        }
+        return {
+          filename,
+          created_at: createdAt,
+          size_bytes: stat.size,
+          card_count: cardCount,
+          _mtimeMs: stat.mtimeMs
+        };
+      })
+      .sort((a, b) => b._mtimeMs - a._mtimeMs || b.filename.localeCompare(a.filename));
+
+    return files.map(({ _mtimeMs, ...meta }) => meta);
+  }
+
+  function createSnapshot() {
+    const targetDir = ensureDir();
+    const now = new Date();
+    const iso = now.toISOString();
+    const stamp = iso.replace(/[:.]/g, '-');
+    let filename = `rinkbox-snapshot-${stamp}.json`;
+    let fullPath = path.join(targetDir, filename);
+    if (fs.existsSync(fullPath)) {
+      filename = `rinkbox-snapshot-${stamp}-${Math.random().toString(36).slice(2, 6)}.json`;
+      fullPath = path.join(targetDir, filename);
+    }
+
+    const cards = store.exportAll();
+    const settings = store.getSettings();
+    const payload = JSON.stringify(
+      {
+        app: 'RinkBox',
+        version: 2,
+        created_at: iso,
+        count: cards.length,
+        settings,
+        cards
+      },
+      null,
+      2
+    );
+
+    fs.writeFileSync(fullPath, payload, 'utf-8');
+    const stat = fs.statSync(fullPath);
+
+    // Prune older snapshots, keeping latest MAX_SNAPSHOTS (5)
+    const allFiles = fs
+      .readdirSync(targetDir)
+      .filter((f) => SNAPSHOT_FILE_RE.test(f))
+      .map((f) => ({ f, mtimeMs: fs.statSync(path.join(targetDir, f)).mtimeMs }))
+      .sort((a, b) => b.mtimeMs - a.mtimeMs || b.f.localeCompare(a.f));
+
+    for (const old of allFiles.slice(MAX_SNAPSHOTS)) {
+      try {
+        fs.unlinkSync(path.join(targetDir, old.f));
+      } catch {
+        // ignore cleanup error
+      }
+    }
+
+    return {
+      filename,
+      created_at: iso,
+      size_bytes: stat.size,
+      card_count: cards.length
+    };
+  }
+
+  function restoreSnapshot(rawFilename, { merge = false } = {}) {
+    const filename = path.basename(String(rawFilename || '').trim());
+    if (!SNAPSHOT_FILE_RE.test(filename)) {
+      throw Object.assign(new Error('Invalid snapshot filename.'), { status: 400 });
+    }
+    if (!dir) {
+      throw Object.assign(new Error('Snapshot not found.'), { status: 404 });
+    }
+    const fullPath = path.join(dir, filename);
+    if (!fs.existsSync(fullPath)) {
+      throw Object.assign(new Error('Snapshot not found.'), { status: 404 });
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
+    } catch {
+      throw Object.assign(new Error('Snapshot file is corrupted JSON.'), { status: 400 });
+    }
+
+    let settingsRestored = false;
+    if (parsed.settings && typeof parsed.settings === 'object') {
+      store.updateSettings(parsed.settings);
+      settingsRestored = true;
+    }
+
+    const cards = Array.isArray(parsed.cards) ? parsed.cards : [];
+    let restored = 0;
+
+    if (merge) {
+      const res = store.importCards(cards, { mergeDupes: true });
+      restored = res.created + res.incremented;
+    } else {
+      store.db.exec('BEGIN');
+      try {
+        store.db.prepare('DELETE FROM cards').run();
+        for (const c of cards) {
+          if (c && c.player) {
+            store.restoreCard(c);
+            restored++;
+          }
+        }
+        store.db.exec('COMMIT');
+      } catch (err) {
+        store.db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+
+    return { restored, settingsRestored, filename };
+  }
+
+  function cleanup() {
+    if (tempDirCreated && dir) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return { listSnapshots, createSnapshot, restoreSnapshot, cleanup };
+}
+
+export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_PHOTOS_DIR, backupsDir = null } = {}) {
   const store = createCardStore(dbPath);
+  const resolvedBackupsDir = backupsDir || (dbPath !== ':memory:' ? path.join(path.dirname(dbPath), 'backups') : null);
+  const backupManager = createBackupManager(store, resolvedBackupsDir);
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -195,6 +364,127 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
 
       if (pathname === '/api/box-labels' && method === 'GET') {
         return sendJson(res, 200, store.getBoxLabels());
+      }
+
+      if (pathname === '/api/box-capacity' && method === 'GET') {
+        return sendJson(res, 200, store.getBoxCapacityOverview());
+      }
+
+      if (pathname === '/api/box-capacity' && method === 'PUT') {
+        const body = await readJson(req);
+        let patchCaps = {};
+        if (body.capacities && typeof body.capacities === 'object') {
+          patchCaps = body.capacities;
+        } else if (body.box_capacities && typeof body.box_capacities === 'object') {
+          patchCaps = body.box_capacities;
+        } else if (body.location && body.capacity_35pt !== undefined) {
+          patchCaps = { [body.location]: body.capacity_35pt };
+        } else if (body && typeof body === 'object' && !Array.isArray(body)) {
+          patchCaps = body;
+        }
+        store.updateSettings({ box_capacities: patchCaps });
+        return sendJson(res, 200, store.getBoxCapacityOverview());
+      }
+
+      if (pathname === '/api/smart-folders' && method === 'GET') {
+        const settings = store.getSettings();
+        return sendJson(res, 200, { folders: settings.smart_folders || [] });
+      }
+
+      if (pathname === '/api/smart-folders' && method === 'PUT') {
+        const body = await readJson(req);
+        const folders = Array.isArray(body.folders) ? body.folders : Array.isArray(body) ? body : [];
+        const settings = store.updateSettings({ smart_folders: folders });
+        return sendJson(res, 200, { folders: settings.smart_folders || [] });
+      }
+
+      if (pathname === '/api/ai/status' && method === 'GET') {
+        return sendJson(res, 200, getAiStatus());
+      }
+
+      if (pathname === '/api/ai/scan-card' && method === 'POST') {
+        const body = await readJson(req);
+        const result = await scanCardPhoto(body.dataUrl || body.image || '');
+        const matches = store.findMatches(result.card);
+        return sendJson(res, 200, {
+          card: result.card,
+          model: result.model,
+          matches
+        });
+      }
+
+      if (pathname === '/api/backups' && method === 'GET') {
+        return sendJson(res, 200, { backups: backupManager.listSnapshots() });
+      }
+
+      if (pathname === '/api/backups' && method === 'POST') {
+        const backup = backupManager.createSnapshot();
+        return sendJson(res, 201, { backup });
+      }
+
+      if (pathname === '/api/backups/restore' && method === 'POST') {
+        const body = await readJson(req);
+        const result = backupManager.restoreSnapshot(body.filename, { merge: Boolean(body.merge) });
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/api/rip-sessions' && method === 'GET') {
+        return sendJson(res, 200, store.listRipSessions());
+      }
+
+      if (pathname === '/api/rip-sessions' && method === 'POST') {
+        const body = await readJson(req);
+        const session = store.saveRipSession(body);
+        if (!session) return sendError(res, 404, 'Rip session not found.');
+        return sendJson(res, body.id ? 200 : 201, { session });
+      }
+
+      const ripSessionMatch = pathname.match(/^\/api\/rip-sessions\/(\d+)$/);
+      if (ripSessionMatch && method === 'DELETE') {
+        const deleted = store.deleteRipSession(Number(ripSessionMatch[1]));
+        if (!deleted) return sendError(res, 404, 'Rip session not found.');
+        return sendJson(res, 200, { deleted });
+      }
+
+      if (pathname === '/api/checklists' && method === 'GET') {
+        return sendJson(res, 200, store.listChecklists());
+      }
+
+      if (pathname === '/api/checklists/parse' && method === 'POST') {
+        const body = await readJson(req);
+        const parsed =
+          typeof body.text === 'string' && body.text.trim()
+            ? parseChecklistText(body.text, {
+                season: body.season || '',
+                set_name: body.set_name || '',
+                variant: body.variant || 'Base',
+                team: body.team || ''
+              })
+            : Array.isArray(body.items)
+              ? body.items
+              : [];
+
+        if (body.preview === true || body.save === false) {
+          return sendJson(res, 200, { items: parsed });
+        }
+
+        const checklist = store.saveChecklist({
+          id: body.id,
+          name: body.name || '',
+          player: body.player || '',
+          season: body.season || '',
+          set_name: body.set_name || '',
+          items: parsed
+        });
+        if (!checklist) return sendError(res, 404, 'Checklist not found.');
+        return sendJson(res, body.id ? 200 : 201, { checklist, items: parsed });
+      }
+
+      const checklistMatch = pathname.match(/^\/api\/checklists\/(\d+)$/);
+      if (checklistMatch && method === 'DELETE') {
+        const deleted = store.deleteChecklist(Number(checklistMatch[1]));
+        if (!deleted) return sendError(res, 404, 'Checklist not found.');
+        return sendJson(res, 200, { deleted });
       }
 
       if (pathname === '/api/rainbows' && method === 'GET') {
@@ -376,6 +666,14 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
         return sendJson(res, 201, result);
       }
 
+      const keepBestMatch = pathname.match(/^\/api\/cards\/(\d+)\/keep-best$/);
+      if (keepBestMatch && method === 'POST') {
+        const id = Number(keepBestMatch[1]);
+        const result = store.keepBestCopy(id);
+        if (!result) return sendError(res, 404, 'Card not found.');
+        return sendJson(res, 201, result);
+      }
+
       const photoMatch = pathname.match(/^\/api\/cards\/(\d+)\/photo$/);
       if (photoMatch && method === 'POST') {
         const id = Number(photoMatch[1]);
@@ -527,6 +825,7 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
   });
 
   server.on('close', () => {
+    backupManager.cleanup();
     store.close();
   });
 

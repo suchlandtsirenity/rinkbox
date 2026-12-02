@@ -3843,3 +3843,564 @@ th[aria-sort="descending"] .sort-icon::before { content: "↓"; opacity: 1; colo
 :root:not([data-simple="1"]) #btn-toggle-more-filters {
   display: none;
 }
+
+/* ==========================================================================
+   Smart Folders Bar
+   ========================================================================== */
+.smart-folders-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding-block-start: 0.15rem;
+}
+.smart-folders-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-inline-end: 0.15rem;
+}
+.smart-folder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in oklab, var(--accent) 35%, var(--border));
+  border-radius: 999px;
+  padding: 0.16rem 0.4rem 0.16rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.smart-folder-chip button {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.smart-folder-del {
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.7;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+.smart-folder-del:hover {
+  opacity: 1;
+  background: color-mix(in oklab, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+
+/* ==========================================================================
+   Box Capacity Meter (#box-capacity-section)
+   ========================================================================== */
+.box-capacity-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.85rem 1rem;
+  margin-block-end: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.box-cap-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.box-cap-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.box-cap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.65rem;
+}
+.box-cap-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.box-cap-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.45rem;
+}
+.box-cap-name {
+  font-weight: 700;
+  font-size: 0.86rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.box-cap-select {
+  font-size: 0.76rem;
+  padding: 0.16rem 0.35rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+.box-cap-bar-track {
+  block-size: 9px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.box-cap-bar-fill {
+  block-size: 100%;
+  border-radius: 999px;
+  transition: inline-size 220ms ease;
+}
+.box-cap-bar-fill.is-ok {
+  background: light-dark(#16a34a, #4ade80);
+}
+.box-cap-bar-fill.is-warn {
+  background: light-dark(#d97706, #fbbf24);
+}
+.box-cap-bar-fill.is-full {
+  background: light-dark(#dc2626, #f87171);
+}
+.box-cap-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+.box-cap-pct.is-full {
+  color: var(--danger);
+  font-weight: 700;
+}
+.box-cap-pct.is-warn {
+  color: var(--dupe-text);
+  font-weight: 700;
+}
+
+/* ==========================================================================
+   Rolling Auto-Snapshots (#backups-list)
+   ========================================================================== */
+.backups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-block-size: 220px;
+  overflow-y: auto;
+}
+.backup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  font-size: 0.82rem;
+}
+.backup-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-inline-size: 0;
+}
+.backup-meta strong {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   AI Photo-to-Card Scanner Dialog (#ai-scanner-dialog)
+   ========================================================================== */
+.ai-status-banner {
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 0.84rem;
+  margin-block-end: 0.75rem;
+}
+.ai-status-banner.is-ok {
+  background: var(--pc-bg);
+  color: var(--pc-text);
+  border-color: color-mix(in oklab, var(--pc-text) 30%, transparent);
+}
+.ai-status-banner.is-warn {
+  background: var(--dupe-bg);
+  color: var(--dupe-text);
+  border-color: var(--dupe-border);
+}
+.ai-upload-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+  margin-block-end: 0.75rem;
+}
+.ai-upload-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+.ai-preview-wrap {
+  display: flex;
+  justify-content: center;
+}
+.ai-preview-img {
+  max-block-size: 220px;
+  max-inline-size: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  object-fit: contain;
+}
+.ai-dupe-warning {
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius-sm);
+  background: var(--dupe-bg);
+  color: var(--dupe-text);
+  border: 1px solid var(--dupe-border);
+  font-size: 0.83rem;
+  margin-block-end: 0.75rem;
+}
+.ai-review-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.ai-review-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   Box Break / Rip Session Logger Dialog (#rip-dialog)
+   ========================================================================== */
+.rip-layout {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .rip-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.rip-sessions-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.rip-sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-block-size: 420px;
+  overflow-y: auto;
+}
+.rip-session-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.82rem;
+}
+.rip-session-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.rip-editor-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.rip-recap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 0.5rem;
+}
+.rip-recap-stat {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+.rip-recap-stat span {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.rip-recap-stat strong {
+  font-size: 1rem;
+}
+.rip-recap-stat strong.is-pos {
+  color: var(--pc-text);
+}
+.rip-recap-stat strong.is-neg {
+  color: var(--danger);
+}
+.rip-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.rip-pick-row select {
+  flex: 1;
+  min-inline-size: 200px;
+}
+.rip-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-block-size: 220px;
+  overflow-y: auto;
+}
+.rip-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.82rem;
+}
+
+/* ==========================================================================
+   Master Checklist Importer Dialog (#checklists-dialog)
+   ========================================================================== */
+.cl-layout {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  gap: 1rem;
+  margin-block-start: 0.85rem;
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .cl-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.cl-list-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.cl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-block-size: 380px;
+  overflow-y: auto;
+}
+.cl-list-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.82rem;
+}
+.cl-list-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.cl-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.cl-detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.cl-detail-head h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.cl-progress-bar {
+  display: flex;
+  block-size: 11px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.cl-seg-owned {
+  background: light-dark(#16a34a, #4ade80);
+}
+.cl-seg-incoming {
+  background: light-dark(#2563eb, #60a5fa);
+}
+.cl-seg-want {
+  background: light-dark(#d97706, #fbbf24);
+}
+.cl-stats-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+}
+.cl-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  max-block-size: 300px;
+  overflow-y: auto;
+}
+.cl-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.38rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.82rem;
+}
+.cl-item-main {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+.cl-status-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+.cl-status-badge.is-owned {
+  background: var(--pc-bg);
+  color: var(--pc-text);
+}
+.cl-status-badge.is-incoming {
+  background: var(--rookie-bg);
+  color: var(--rookie-text);
+}
+.cl-status-badge.is-want {
+  background: var(--dupe-bg);
+  color: var(--dupe-text);
+}
+.cl-status-badge.is-missing {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+/* ==========================================================================
+   Tactile Holographic 3D Tilt (Gallery & Showcase Foil/Chrome/Holo Cards)
+   ========================================================================== */
+.binder-tile[data-holo="1"],
+.filmstrip-card[data-holo="1"] {
+  position: relative;
+  overflow: hidden;
+  transform-style: preserve-3d;
+  will-change: transform;
+  transition: border-color 140ms ease, transform 140ms ease-out, box-shadow 140ms ease;
+}
+.binder-tile[data-holo="1"].is-tilting,
+.filmstrip-card[data-holo="1"].is-tilting {
+  transform: perspective(760px) rotateX(var(--tilt-y, 0deg)) rotateY(var(--tilt-x, 0deg)) translateY(-2px);
+  box-shadow: 0 10px 24px -8px color-mix(in oklab, var(--accent) 32%, transparent);
+}
+.binder-tile[data-holo="1"]::after,
+.filmstrip-card[data-holo="1"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  background:
+    radial-gradient(
+      circle at var(--glare-x, 50%) var(--glare-y, 50%),
+      rgba(255, 255, 255, 0.34) 0%,
+      transparent 55%
+    ),
+    linear-gradient(
+      118deg,
+      transparent 12%,
+      rgba(255, 75, 170, 0.18) 32%,
+      rgba(70, 220, 255, 0.22) 50%,
+      rgba(255, 225, 85, 0.18) 68%,
+      transparent 88%
+    );
+  mix-blend-mode: overlay;
+}
+.binder-tile[data-holo="1"]:hover::after,
+.binder-tile[data-holo="1"].is-tilting::after,
+.filmstrip-card[data-holo="1"]:hover::after,
+.filmstrip-card[data-holo="1"].is-tilting::after {
+  opacity: 0.9;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .binder-tile[data-holo="1"],
+  .filmstrip-card[data-holo="1"],
+  .binder-tile[data-holo="1"].is-tilting,
+  .filmstrip-card[data-holo="1"].is-tilting {
+    transform: none !important;
+    transition: none !important;
+    will-change: auto;
+  }
+  .binder-tile[data-holo="1"]::after,
+  .filmstrip-card[data-holo="1"]::after {
+    display: none !important;
+    opacity: 0 !important;
+  }
+}

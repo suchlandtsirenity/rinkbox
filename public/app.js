@@ -30,8 +30,10 @@ import {
   exportToTokenForgeJson
 } from './tokenforge-bridge.js';
 import { initStudioModules } from './studio-modules.js';
+import { initAiAndExtra } from './ai-and-extra.js';
 
 let studio = null;
+let aiExtra = null;
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -1523,6 +1525,63 @@ function renderTable(data) {
   $('#select-all-visible').checked = false;
 }
 
+function isHoloCard(c) {
+  if (!c) return false;
+  if (c.material === 'Chrome') return true;
+  const fin = String(c.finish || '').toLowerCase();
+  return /holo|foil|refractor|prizm|chrome|glitter/.test(fin);
+}
+
+function setupHoloTilt() {
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  if (reducedMotion.matches) return;
+
+  let activeEl = null;
+  const resetEl = (el) => {
+    if (!el) return;
+    el.classList.remove('is-tilting');
+    el.style.removeProperty('--tilt-x');
+    el.style.removeProperty('--tilt-y');
+    el.style.removeProperty('--glare-x');
+    el.style.removeProperty('--glare-y');
+  };
+
+  document.addEventListener('pointermove', (e) => {
+    if (reducedMotion.matches) {
+      if (activeEl) {
+        resetEl(activeEl);
+        activeEl = null;
+      }
+      return;
+    }
+    const cardEl = e.target.closest?.('.binder-tile[data-holo="1"], .filmstrip-card[data-holo="1"]');
+    if (activeEl && activeEl !== cardEl) {
+      resetEl(activeEl);
+      activeEl = null;
+    }
+    if (!cardEl) return;
+    activeEl = cardEl;
+    const rect = cardEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    const tiltX = ((px - 0.5) * 12).toFixed(2);
+    const tiltY = ((0.5 - py) * 12).toFixed(2);
+    cardEl.classList.add('is-tilting');
+    cardEl.style.setProperty('--tilt-x', `${tiltX}deg`);
+    cardEl.style.setProperty('--tilt-y', `${tiltY}deg`);
+    cardEl.style.setProperty('--glare-x', `${(px * 100).toFixed(1)}%`);
+    cardEl.style.setProperty('--glare-y', `${(py * 100).toFixed(1)}%`);
+  });
+
+  document.addEventListener('pointerleave', () => {
+    if (activeEl) {
+      resetEl(activeEl);
+      activeEl = null;
+    }
+  });
+}
+
 function renderBinderGrid(items) {
   const grid = $('#cards-grid-view');
   if (!grid) return;
@@ -1532,8 +1591,9 @@ function renderBinderGrid(items) {
       const tags = buildCardBadgesHtml(c);
       const setLine = [c.season, c.set_name].filter(Boolean).join(' · ');
       const subLine = [c.subset, c.variant && c.variant !== 'Base' ? c.variant : ''].filter(Boolean).join(' · ');
+      const holoAttr = isHoloCard(c) ? ' data-holo="1"' : '';
       return `
-        <article class="binder-tile${idx >= 12 ? ' deferred-section' : ''}">
+        <article class="binder-tile${idx >= 12 ? ' deferred-section' : ''}"${holoAttr}>
           ${buildPhotoFrameHtml(c)}
           <div class="binder-tile-top">
             <div>
@@ -1580,8 +1640,9 @@ function renderFilmstripView(items) {
     .map((c) => {
       const selected = c.id === state.filmstripSelectedId;
       const thumbPhoto = c.photo_front || c.photo_back;
+      const holoAttr = isHoloCard(c) ? ' data-holo="1"' : '';
       return `
-        <button type="button" role="option" aria-selected="${selected}" class="filmstrip-card${selected ? ' is-selected' : ''}" data-film-select="${c.id}">
+        <button type="button" role="option" aria-selected="${selected}" class="filmstrip-card${selected ? ' is-selected' : ''}" data-film-select="${c.id}"${holoAttr}>
           <div class="card-photo-frame">
             ${
               thumbPhoto
@@ -2462,8 +2523,10 @@ async function refreshAll() {
   renderSummary(summary);
   if (state.activeTab === 'sets') await loadSetsView();
   else if (state.activeTab === 'pc') await loadPcAndSuppliesView();
-  else if (state.activeTab === 'binders') await studio?.loadBindersView?.();
-  else await loadCards();
+  else if (state.activeTab === 'binders') {
+    await studio?.loadBindersView?.();
+    await aiExtra?.loadBoxCapacity?.();
+  } else await loadCards();
 }
 
 function switchTab(tab) {
@@ -2725,6 +2788,7 @@ function populateAndShowEdit(c) {
   $('#ed-sentimental').checked = Boolean(c.is_sentimental);
   $('#ed-blah').checked = Boolean(c.is_blah);
   $('#btn-ed-split').hidden = (c.qty || 1) <= 1;
+  if ($('#btn-ed-keep-best')) $('#btn-ed-keep-best').hidden = (c.qty || 1) <= 1;
 
   renderEditPhotoPreview('front', c.photo_front);
   renderEditPhotoPreview('back', c.photo_back);
@@ -3972,6 +4036,21 @@ async function init() {
     switchTab,
     loadCards
   });
+  aiExtra = initAiAndExtra({
+    api,
+    state,
+    $,
+    $$,
+    escapeHtml,
+    formatMoney,
+    showToast,
+    refreshAll,
+    loadCards,
+    openEditDialog,
+    populateAndShowEdit,
+    switchTab
+  });
+  setupHoloTilt();
   await refreshAll();
 }
 
