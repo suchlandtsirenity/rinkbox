@@ -1,5 +1,6 @@
 import {
   NHL_TEAMS,
+  PRODUCT_FAMILIES,
   POPULAR_SETS,
   COMMON_VARIANTS,
   CARD_MATERIALS,
@@ -7,6 +8,8 @@ import {
   PROTECTION_TYPES,
   DEFAULT_SETTINGS,
   evaluateProtectionRules,
+  findProductFamily,
+  getMemberStockDefault,
   inferCardFormat,
   parsePlayersList,
   generateSeasons
@@ -19,6 +22,7 @@ const state = {
   viewFilter: 'all',
   q: '',
   season: '',
+  set_family: '',
   set_name: '',
   team: '',
   material: '',
@@ -257,11 +261,59 @@ function updateDynamicFacets(facets) {
     .join('');
 
   populateSelect('#filter-season', 'All seasons', facets.seasons, state.season);
+  populateSelect('#filter-family', 'All product lines', facets.set_families || [], state.set_family);
   populateSelect('#filter-set', 'All sets', facets.sets, state.set_name);
   populateSelect('#filter-team', 'All teams', facets.teams, state.team);
   populateSelect('#filter-material', 'All stocks', facets.materials || [], state.material);
   populateSelect('#filter-protection', 'All sleeves/cases', facets.protections || [], state.protection);
   populateSelect('#filter-location', 'All boxes', facets.locations, state.location);
+
+  updateSubsetDatalist();
+}
+
+function updateSubsetDatalist() {
+  const fam = findProductFamily($('#in-set').value.trim());
+  const userSubsets = state.summary?.facets?.subsets || [];
+  const allSubsets = [...new Set([...(fam?.subsets || []), ...userSubsets])];
+  $('#dl-subsets').innerHTML = allSubsets.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
+}
+
+function renderSetFamilyStrip() {
+  const strip = $('#set-family-strip');
+  const currentSet = $('#in-set').value.trim();
+  const fam = findProductFamily(currentSet);
+  if (!fam || fam.members.length < 2) {
+    strip.hidden = true;
+    strip.innerHTML = '';
+    return;
+  }
+
+  const cardNumInt = Number.parseInt($('#in-number').value.trim().replace(/^#/, ''), 10);
+  const currentLower = currentSet.toLowerCase();
+
+  const pills = fam.members
+    .map((m) => {
+      const isActive = m.name.toLowerCase() === currentLower;
+      const inRange =
+        !isActive &&
+        Array.isArray(m.range) &&
+        Number.isFinite(cardNumInt) &&
+        cardNumInt >= m.range[0] &&
+        cardNumInt <= m.range[1];
+      const meta = m.range ? `#${m.range[0]}–${m.range[1]}` : `${m.thickness_pt}pt`;
+      return `
+        <button type="button" class="sibling-pill${isActive ? ' is-active' : ''}${inRange ? ' is-suggested' : ''}"
+          data-pick-sibling-set="${escapeHtml(m.name)}"
+          title="${escapeHtml(m.name)} (${m.material}, ${m.thickness_pt}pt)">
+          <span>${escapeHtml(m.label)}</span>
+          <span class="sibling-pill-meta">${escapeHtml(meta)}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  strip.hidden = false;
+  strip.innerHTML = `<span class="set-family-label">${escapeHtml(fam.family)}:</span>${pills}`;
 }
 
 function populateSelect(sel, defaultLabel, values, currentValue) {
@@ -278,6 +330,7 @@ function loadStickyIntake() {
     const saved = JSON.parse(localStorage.getItem('rinkbox-intake-context') || '{}');
     if (saved.season) $('#in-season').value = saved.season;
     if (saved.set_name) $('#in-set').value = saved.set_name;
+    if (saved.subset) $('#in-subset').value = saved.subset;
     if (saved.location) $('#in-location').value = saved.location;
     if (saved.condition !== undefined) $('#in-condition').value = saved.condition;
     if (saved.material !== undefined) $('#in-material').value = saved.material;
@@ -292,6 +345,7 @@ function saveStickyIntake() {
       JSON.stringify({
         season: $('#in-season').value.trim(),
         set_name: $('#in-set').value.trim(),
+        subset: $('#in-subset').value.trim(),
         location: $('#in-location').value.trim(),
         condition: $('#in-condition').value,
         material: $('#in-material').value,
@@ -313,18 +367,22 @@ function updateIntakeLiveHints() {
     fmtPill.hidden = true;
   }
 
-  const setKey = $('#in-set').value.trim().toLowerCase();
-  const mem = state.settings?.set_stock_memory?.[setKey];
+  const setVal = $('#in-set').value.trim();
+  const setKey = setVal.toLowerCase();
+  const mem = state.settings?.set_stock_memory?.[setKey] || getMemberStockDefault(setVal);
   const base = state.settings?.base_defaults || DEFAULT_SETTINGS.base_defaults;
   const isPlate = $('#in-plate').checked;
 
   const effectiveMaterial = $('#in-material').value || (isPlate ? 'Printing Plate' : mem?.material || base.material);
   const effectivePt = Number($('#in-pt').value) || mem?.thickness_pt || Number(base.thickness_pt) || 35;
 
+  const fam = findProductFamily(setVal);
   const previewCard = {
     player: playerVal,
     players,
-    set_name: $('#in-set').value.trim(),
+    set_name: setVal,
+    set_family: fam?.family || setVal,
+    subset: $('#in-subset').value.trim(),
     material: effectiveMaterial,
     thickness_pt: effectivePt,
     is_pc: $('#in-pc').checked ? 1 : 0,
@@ -334,6 +392,9 @@ function updateIntakeLiveHints() {
     is_rookie: $('#in-rookie').checked ? 1 : 0,
     graded: $('#in-graded').value.trim()
   };
+
+  renderSetFamilyStrip();
+  updateSubsetDatalist();
 
   const hint = $('#in-auto-prot-hint');
   if ($('#in-protection').value === 'Auto') {
@@ -533,9 +594,13 @@ function buildCardRow(c, index) {
       </div>
     </th>
     <td data-value="${escapeHtml(c.season)}">${escapeHtml(c.season) || '<span class="muted">—</span>'}</td>
-    <td data-value="${escapeHtml(c.set_name + ' ' + c.variant)}">
+    <td data-value="${escapeHtml([c.set_name, c.subset, c.variant].filter(Boolean).join(' '))}">
       <div class="set-primary">${escapeHtml(c.set_name) || '<span class="muted">—</span>'}</div>
-      ${c.variant && c.variant !== 'Base' ? `<div class="set-variant">${escapeHtml(c.variant)}</div>` : ''}
+      ${
+        c.subset || (c.variant && c.variant !== 'Base')
+          ? `<div class="set-variant">${escapeHtml([c.subset, c.variant && c.variant !== 'Base' ? c.variant : ''].filter(Boolean).join(' · '))}</div>`
+          : ''
+      }
     </td>
     <td data-value="${numSortVal}">
       ${c.card_number ? `<span class="card-num-mono">#${escapeHtml(c.card_number)}</span>` : '<span class="muted">—</span>'}
@@ -595,6 +660,7 @@ function renderTable(data) {
   const isFiltered = Boolean(
     state.q ||
     state.season ||
+    state.set_family ||
     state.set_name ||
     state.team ||
     state.material ||
@@ -895,15 +961,119 @@ function openBulkEditDialog(cards, title = null, defaultMode = 'batch') {
   $('#bulk-edit-dialog').showModal();
 }
 
-// --- Sets & Checklists ---
+function renderReleaseChecklistHtml(s, showGaps, isNested) {
+  const byNum = new Map();
+  const nonNumeric = [];
+  for (const c of s.cards) {
+    if (c.card_number_num !== null && c.card_number_num !== undefined && /^\d+$/.test(c.card_number)) {
+      const prev = byNum.get(c.card_number_num);
+      if (!prev) byNum.set(c.card_number_num, { ...c });
+      else prev.qty += c.qty;
+    } else {
+      nonNumeric.push(c);
+    }
+  }
+
+  const famDef = findProductFamily(s.set_name);
+  const memberDef = famDef?.members.find((m) => m.name.toLowerCase() === String(s.set_name || '').toLowerCase());
+  const rangeStart = memberDef?.range ? memberDef.range[0] : 1;
+  const maxOwned = s.max_card_num || 0;
+  const rangeEnd = memberDef?.range ? Math.max(memberDef.range[1], maxOwned) : Math.min(maxOwned, 500);
+
+  const tiles = [];
+  if (showGaps && rangeEnd >= rangeStart && byNum.size > 0 && rangeEnd - rangeStart <= 500) {
+    for (let n = rangeStart; n <= rangeEnd; n++) {
+      const card = byNum.get(n);
+      if (card) {
+        const cls = card.qty > 1 ? 'is-dupe' : 'is-owned';
+        tiles.push(`
+          <button type="button" class="checklist-tile ${cls}" data-tile-inc="${card.id}"
+            title="#${n} ${escapeHtml(card.player)} (Owned ×${card.qty}) — Click for +1">
+            <span>#${n}</span><span class="tile-qty">×${card.qty}</span>
+          </button>
+        `);
+      } else {
+        tiles.push(`
+          <button type="button" class="checklist-tile is-missing"
+            data-tile-missing="${n}" data-season="${escapeHtml(s.season)}" data-set="${escapeHtml(s.set_name)}"
+            title="Missing #${n} — Click to add">
+            <span>#${n}</span>
+          </button>
+        `);
+      }
+    }
+  } else {
+    for (const [n, card] of byNum.entries()) {
+      const cls = card.qty > 1 ? 'is-dupe' : 'is-owned';
+      tiles.push(`
+        <button type="button" class="checklist-tile ${cls}" data-tile-inc="${card.id}"
+          title="#${n} ${escapeHtml(card.player)} (Owned ×${card.qty}) — Click for +1">
+          <span>#${n}</span><span class="tile-qty">×${card.qty}</span>
+        </button>
+      `);
+    }
+  }
+
+  for (const c of nonNumeric) {
+    const cls = c.qty > 1 ? 'is-dupe' : 'is-owned';
+    tiles.push(`
+      <button type="button" class="checklist-tile ${cls}" data-tile-inc="${c.id}"
+        title="${escapeHtml(c.card_number || c.player)} (Owned ×${c.qty}) — Click for +1">
+        <span>${escapeHtml(c.card_number || c.player.slice(0, 5))}</span><span class="tile-qty">×${c.qty}</span>
+      </button>
+    `);
+  }
+
+  const title = isNested
+    ? s.set_name || 'Unspecified Set'
+    : [s.season, s.set_name || 'Unspecified Set'].filter(Boolean).join(' · ');
+
+  return `
+    <div class="${isNested ? 'release-subcard' : 'set-card'}">
+      <div class="set-card-header">
+        <div>
+          <h4 class="set-card-title">${escapeHtml(title)}</h4>
+          <div class="set-card-meta">
+            <span><strong>${s.unique_cards}</strong> unique</span>
+            <span><strong>${s.total_cards}</strong> total</span>
+            ${s.extra_copies > 0 ? `<span class="badge badge-dupe">+${s.extra_copies} extras</span>` : ''}
+            ${s.rookies > 0 ? `<span class="badge badge-rc">${s.rookies} RC</span>` : ''}
+            ${s.plates > 0 ? `<span class="badge badge-plate-cyan">${s.plates} Plate</span>` : ''}
+          </div>
+        </div>
+        <div class="set-card-actions">
+          <button type="button" class="btn btn-sm btn-primary"
+            data-bulk-edit-set-season="${escapeHtml(s.season)}"
+            data-bulk-edit-set-name="${escapeHtml(s.set_name)}">
+            Bulk Edit Set
+          </button>
+          <button type="button" class="btn btn-sm btn-secondary"
+            data-use-set-season="${escapeHtml(s.season)}"
+            data-use-set-name="${escapeHtml(s.set_name)}">
+            Use in Entry
+          </button>
+          <button type="button" class="btn btn-sm btn-secondary"
+            data-filter-set-season="${escapeHtml(s.season)}"
+            data-filter-set-name="${escapeHtml(s.set_name)}">
+            Filter
+          </button>
+        </div>
+      </div>
+      <div class="checklist-tiles">${tiles.join('')}</div>
+    </div>
+  `;
+}
+
+// --- Sets & Checklists (Nested Product Family -> Releases) ---
 async function loadSetsView() {
-  const { sets } = await api('/api/sets');
+  const data = await api('/api/sets');
+  const families = data.families || [];
   const grid = $('#sets-grid');
-  if (!sets.length) {
+  if (!families.length) {
     grid.innerHTML = `
       <div class="empty-state">
         <h3>No sets logged yet</h3>
-        <p>Add cards with a Season &amp; Set above to automatically build interactive number checklists.</p>
+        <p>Add cards with a Season &amp; Set above to automatically build interactive number checklists grouped by product line (OPC, SP, Upper Deck Series, etc.).</p>
       </div>
     `;
     return;
@@ -911,98 +1081,65 @@ async function loadSetsView() {
 
   const showGaps = state.showSetGaps;
 
-  grid.innerHTML = sets
-    .map((s, idx) => {
-      const title = [s.season, s.set_name || 'Unspecified Set'].filter(Boolean).join(' · ');
-      const byNum = new Map();
-      const nonNumeric = [];
-      for (const c of s.cards) {
-        if (c.card_number_num !== null && c.card_number_num !== undefined && /^\d+$/.test(c.card_number)) {
-          const prev = byNum.get(c.card_number_num);
-          if (!prev) byNum.set(c.card_number_num, { ...c });
-          else prev.qty += c.qty;
-        } else {
-          nonNumeric.push(c);
-        }
+  grid.innerHTML = families
+    .map((fam, idx) => {
+      const catalogFam = PRODUCT_FAMILIES.find((f) => f.family === fam.set_family);
+      const isMultiRelease = fam.releases.length > 1 || (catalogFam && catalogFam.members.length > 1);
+
+      if (!isMultiRelease) {
+        const single = fam.releases[0];
+        return `<div class="${idx >= 6 ? 'deferred-section' : ''}">${renderReleaseChecklistHtml(single, showGaps, false)}</div>`;
       }
 
-      const tiles = [];
-      const cap = Math.min(s.max_card_num || 0, 500);
-      if (showGaps && cap > 0 && byNum.size > 0) {
-        for (let n = 1; n <= cap; n++) {
-          const card = byNum.get(n);
-          if (card) {
-            const cls = card.qty > 1 ? 'is-dupe' : 'is-owned';
-            tiles.push(`
-              <button type="button" class="checklist-tile ${cls}" data-tile-inc="${card.id}"
-                title="#${n} ${escapeHtml(card.player)} (Owned ×${card.qty}) — Click for +1">
-                <span>#${n}</span><span class="tile-qty">×${card.qty}</span>
-              </button>
-            `);
-          } else {
-            tiles.push(`
-              <button type="button" class="checklist-tile is-missing"
-                data-tile-missing="${n}" data-season="${escapeHtml(s.season)}" data-set="${escapeHtml(s.set_name)}"
-                title="Missing #${n} — Click to add">
-                <span>#${n}</span>
-              </button>
-            `);
-          }
-        }
-      } else {
-        for (const [n, card] of byNum.entries()) {
-          const cls = card.qty > 1 ? 'is-dupe' : 'is-owned';
-          tiles.push(`
-            <button type="button" class="checklist-tile ${cls}" data-tile-inc="${card.id}"
-              title="#${n} ${escapeHtml(card.player)} (Owned ×${card.qty}) — Click for +1">
-              <span>#${n}</span><span class="tile-qty">×${card.qty}</span>
-            </button>
-          `);
-        }
-      }
-
-      for (const c of nonNumeric) {
-        const cls = c.qty > 1 ? 'is-dupe' : 'is-owned';
-        tiles.push(`
-          <button type="button" class="checklist-tile ${cls}" data-tile-inc="${c.id}"
-            title="${escapeHtml(c.card_number || c.player)} (Owned ×${c.qty}) — Click for +1">
-            <span>${escapeHtml(c.card_number || c.player.slice(0, 5))}</span><span class="tile-qty">×${c.qty}</span>
-          </button>
-        `);
-      }
+      const famTitle = [fam.season, fam.set_family].filter(Boolean).join(' · ');
+      const ownedNames = new Set(fam.releases.map((r) => String(r.set_name || '').toLowerCase()));
+      const unloggedSiblings = (catalogFam?.members || []).filter(
+        (m) => !ownedNames.has(m.name.toLowerCase())
+      );
 
       return `
-        <article class="set-card${idx >= 6 ? ' deferred-section' : ''}">
+        <article class="family-card${idx >= 6 ? ' deferred-section' : ''}">
           <div class="set-card-header">
             <div>
-              <h3 class="set-card-title">${escapeHtml(title)}</h3>
+              <h3 class="set-card-title">${escapeHtml(famTitle)} <span class="badge badge-neutral">${fam.releases.length} set${fam.releases.length === 1 ? '' : 's'}</span></h3>
               <div class="set-card-meta">
-                <span><strong>${s.unique_cards}</strong> unique</span>
-                <span><strong>${s.total_cards}</strong> total</span>
-                ${s.extra_copies > 0 ? `<span class="badge badge-dupe">+${s.extra_copies} extras</span>` : ''}
-                ${s.rookies > 0 ? `<span class="badge badge-rc">${s.rookies} RC</span>` : ''}
-                ${s.plates > 0 ? `<span class="badge badge-plate-cyan">${s.plates} Plate</span>` : ''}
+                <span><strong>${fam.unique_cards}</strong> unique</span>
+                <span><strong>${fam.total_cards}</strong> total</span>
+                ${fam.extra_copies > 0 ? `<span class="badge badge-dupe">+${fam.extra_copies} extras</span>` : ''}
+                ${fam.rookies > 0 ? `<span class="badge badge-rc">${fam.rookies} RC</span>` : ''}
+                ${fam.plates > 0 ? `<span class="badge badge-plate-cyan">${fam.plates} Plate</span>` : ''}
               </div>
             </div>
             <div class="set-card-actions">
               <button type="button" class="btn btn-sm btn-primary"
-                data-bulk-edit-set-season="${escapeHtml(s.season)}"
-                data-bulk-edit-set-name="${escapeHtml(s.set_name)}">
-                Bulk Edit Set
+                data-bulk-edit-family-season="${escapeHtml(fam.season)}"
+                data-bulk-edit-family-name="${escapeHtml(fam.set_family)}">
+                Bulk Edit Entire Line
               </button>
               <button type="button" class="btn btn-sm btn-secondary"
-                data-use-set-season="${escapeHtml(s.season)}"
-                data-use-set-name="${escapeHtml(s.set_name)}">
-                Use in Entry
-              </button>
-              <button type="button" class="btn btn-sm btn-secondary"
-                data-filter-set-season="${escapeHtml(s.season)}"
-                data-filter-set-name="${escapeHtml(s.set_name)}">
-                Filter Table
+                data-filter-family-season="${escapeHtml(fam.season)}"
+                data-filter-family-name="${escapeHtml(fam.set_family)}">
+                Filter Line
               </button>
             </div>
           </div>
-          <div class="checklist-tiles">${tiles.join('')}</div>
+
+          <div class="family-releases">
+            ${fam.releases.map((rel) => renderReleaseChecklistHtml(rel, showGaps, true)).join('')}
+          </div>
+
+          ${
+            unloggedSiblings.length
+              ? `<div class="sibling-quick-add">
+                  <span>Other sets in ${escapeHtml(fam.set_family)}:</span>
+                  ${unloggedSiblings
+                    .map(
+                      (m) => `<button type="button" class="sibling-pill" data-use-set-season="${escapeHtml(fam.season)}" data-use-set-name="${escapeHtml(m.name)}">+ ${escapeHtml(m.label)} <span class="sibling-pill-meta">${m.thickness_pt}pt</span></button>`
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }
         </article>
       `;
     })
@@ -1171,6 +1308,7 @@ async function loadCards() {
     view: effectiveView,
     q: state.q,
     season: state.season,
+    set_family: state.set_family,
     set_name: state.set_name,
     team: state.team,
     material: state.material,
@@ -1223,6 +1361,7 @@ function resetCardFieldsAfterAdd() {
   if (!lockSet) {
     $('#in-season').value = '';
     $('#in-set').value = '';
+    $('#in-subset').value = '';
     $('#in-location').value = '';
     $('#in-material').value = '';
     $('#in-pt').value = '';
@@ -1283,6 +1422,7 @@ async function handleIntakeSubmit(e) {
   const payload = {
     season: $('#in-season').value.trim(),
     set_name: $('#in-set').value.trim(),
+    subset: $('#in-subset').value.trim(),
     card_number: $('#in-number').value.trim(),
     player: playerVal,
     team: $('#in-team').value.trim(),
@@ -1356,6 +1496,7 @@ function populateAndShowEdit(c) {
   $('#ed-id').value = c.id;
   $('#ed-season').value = c.season || '';
   $('#ed-set').value = c.set_name || '';
+  $('#ed-subset').value = c.subset || '';
   $('#ed-number').value = c.card_number || '';
   $('#ed-player').value = c.player || '';
   $('#ed-team').value = c.team || '';
@@ -1491,9 +1632,28 @@ function wireEvents() {
     $(id).addEventListener('change', updateIntakeLiveHints);
   }
 
-  for (const id of ['#in-season', '#in-set', '#in-location', '#in-condition', '#in-material', '#in-pt']) {
+  for (const id of ['#in-season', '#in-set', '#in-subset', '#in-location', '#in-condition', '#in-material', '#in-pt']) {
     $(id).addEventListener('change', saveStickyIntake);
   }
+
+  $('#in-subset').addEventListener('input', () => {
+    const val = $('#in-subset').value;
+    if (/young\s*guns|marquee\s*rookies|future\s*watch|ice\s*premieres|authentic\s*rookies/i.test(val)) {
+      $('#in-rookie').checked = true;
+    }
+    updateIntakeLiveHints();
+  });
+
+  // Sibling set switcher pills (e.g., OPC Normal <-> Platinum, SP <-> SPA <-> SPGU <-> SPx, UD S1 <-> S2 <-> Extended)
+  $('#set-family-strip').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-pick-sibling-set]');
+    if (!btn) return;
+    $('#in-set').value = btn.dataset.pickSiblingSet;
+    saveStickyIntake();
+    updateIntakeLiveHints();
+    debouncedDupeRadar();
+    $('#in-number').focus();
+  });
 
   // Plate 1/1 toggle reveals CMYK selector & defaults 1/1
   $('#in-plate').addEventListener('change', (e) => {
@@ -1681,6 +1841,7 @@ function wireEvents() {
 
   for (const [sel, key] of [
     ['#filter-season', 'season'],
+    ['#filter-family', 'set_family'],
     ['#filter-set', 'set_name'],
     ['#filter-team', 'team'],
     ['#filter-material', 'material'],
@@ -1696,13 +1857,14 @@ function wireEvents() {
   $('#btn-reset-filters').addEventListener('click', () => {
     state.q = '';
     state.season = '';
+    state.set_family = '';
     state.set_name = '';
     state.team = '';
     state.material = '';
     state.protection = '';
     state.location = '';
     state.viewFilter = 'all';
-    for (const id of ['#filter-q', '#filter-season', '#filter-set', '#filter-team', '#filter-material', '#filter-protection', '#filter-location']) {
+    for (const id of ['#filter-q', '#filter-season', '#filter-family', '#filter-set', '#filter-team', '#filter-material', '#filter-protection', '#filter-location']) {
       $(id).value = '';
     }
     for (const p of $$('.filter-pill')) p.classList.toggle('is-active', p.dataset.view === 'all');
@@ -1860,6 +2022,7 @@ function wireEvents() {
     const payload = {
       season: $('#ed-season').value.trim(),
       set_name: $('#ed-set').value.trim(),
+      subset: $('#ed-subset').value.trim(),
       card_number: $('#ed-number').value.trim(),
       player: $('#ed-player').value.trim(),
       team: $('#ed-team').value.trim(),
@@ -1943,6 +2106,26 @@ function wireEvents() {
   });
 
   $('#sets-grid').addEventListener('click', async (e) => {
+    const bulkFamBtn = e.target.closest('[data-bulk-edit-family-name]');
+    if (bulkFamBtn) {
+      const season = bulkFamBtn.dataset.bulkEditFamilySeason || '';
+      const set_family = bulkFamBtn.dataset.bulkEditFamilyName || '';
+      const params = new URLSearchParams({ season, set_family, limit: '500' });
+      const { items } = await api(`/api/cards?${params.toString()}`);
+      openBulkEditDialog(items, `Bulk Edit Line: ${[season, set_family].filter(Boolean).join(' ')} (${items.length})`, 'batch');
+      return;
+    }
+    const filterFamBtn = e.target.closest('[data-filter-family-name]');
+    if (filterFamBtn) {
+      state.season = filterFamBtn.dataset.filterFamilySeason || '';
+      state.set_family = filterFamBtn.dataset.filterFamilyName || '';
+      state.set_name = '';
+      $('#filter-season').value = state.season;
+      $('#filter-family').value = state.set_family;
+      $('#filter-set').value = '';
+      switchTab('inventory');
+      return;
+    }
     const bulkSetBtn = e.target.closest('[data-bulk-edit-set-name]');
     if (bulkSetBtn) {
       const season = bulkSetBtn.dataset.bulkEditSetSeason || '';

@@ -4,7 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_SETTINGS,
   evaluateProtectionRules,
+  getMemberStockDefault,
   inferCardFormat,
+  inferSetFamily,
   parsePlayersList,
   parseTeamsList
 } from '../public/shared-data.js';
@@ -35,6 +37,7 @@ export function buildFingerprint(card) {
   const parts = [
     normalizeKeyPart(card.season),
     normalizeKeyPart(card.set_name),
+    normalizeKeyPart(card.subset),
     normalizeKeyPart(normalizeCardNumber(card.card_number)),
     normalizeKeyPart(card.player),
     normalizeKeyPart(card.variant || 'Base'),
@@ -86,6 +89,8 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
 
   const season = normalizeText(raw.season);
   const set_name = normalizeText(raw.set_name);
+  const set_family = inferSetFamily(set_name, raw.set_family);
+  const subset = normalizeText(raw.subset);
   const card_number = normalizeCardNumber(raw.card_number);
   const card_number_num = extractCardNumInt(card_number);
   const variant = normalizeText(raw.variant) || 'Base';
@@ -97,7 +102,8 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
   }
   const graded = normalizeText(raw.graded);
 
-  const setMemory = settings?.set_stock_memory?.[set_name.toLowerCase()];
+  const setMemory =
+    settings?.set_stock_memory?.[set_name.toLowerCase()] || getMemberStockDefault(set_name);
 
   let material = normalizeText(raw.material);
   if (!material && !isUpdate) {
@@ -141,6 +147,8 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
   const card = {
     season,
     set_name,
+    set_family,
+    subset,
     card_number,
     card_number_num,
     player,
@@ -209,6 +217,8 @@ export function createCardStore(dbPath) {
       fingerprint TEXT NOT NULL,
       season TEXT NOT NULL DEFAULT '',
       set_name TEXT NOT NULL DEFAULT '',
+      set_family TEXT NOT NULL DEFAULT '',
+      subset TEXT NOT NULL DEFAULT '',
       card_number TEXT NOT NULL DEFAULT '',
       card_number_num INTEGER,
       player TEXT NOT NULL,
@@ -252,6 +262,8 @@ export function createCardStore(dbPath) {
   // Safe non-destructive migration for existing v1 databases
   const existingCols = new Set(db.prepare('PRAGMA table_info(cards)').all().map((c) => c.name));
   const migrations = [
+    ['set_family', "TEXT NOT NULL DEFAULT ''"],
+    ['subset', "TEXT NOT NULL DEFAULT ''"],
     ['players_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['teams_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['card_format', "TEXT NOT NULL DEFAULT 'Single'"],
@@ -274,6 +286,7 @@ export function createCardStore(dbPath) {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_cards_fingerprint ON cards(fingerprint);
     CREATE INDEX IF NOT EXISTS idx_cards_set ON cards(season, set_name, card_number_num, card_number);
+    CREATE INDEX IF NOT EXISTS idx_cards_family ON cards(season, set_family, set_name);
     CREATE INDEX IF NOT EXISTS idx_cards_player ON cards(player);
     CREATE INDEX IF NOT EXISTS idx_cards_team ON cards(team);
     CREATE INDEX IF NOT EXISTS idx_cards_qty ON cards(qty);
@@ -282,6 +295,24 @@ export function createCardStore(dbPath) {
     CREATE INDEX IF NOT EXISTS idx_cards_pt ON cards(thickness_pt);
     CREATE INDEX IF NOT EXISTS idx_cards_updated ON cards(updated_at DESC);
   `);
+
+  // Backfill set_family for any pre-existing rows
+  const missingFam = db
+    .prepare("SELECT id, set_name FROM cards WHERE set_family = '' AND set_name != ''")
+    .all();
+  if (missingFam.length) {
+    const backfillStmt = db.prepare('UPDATE cards SET set_family = ? WHERE id = ?');
+    db.exec('BEGIN');
+    try {
+      for (const r of missingFam) {
+        backfillStmt.run(inferSetFamily(r.set_name), r.id);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
 
   // Settings helpers
   const getSettingStmt = db.prepare('SELECT value FROM settings WHERE key = ?');
@@ -351,7 +382,7 @@ export function createCardStore(dbPath) {
     getByFingerprint: db.prepare('SELECT * FROM cards WHERE fingerprint = ? LIMIT 1'),
     insert: db.prepare(`
       INSERT INTO cards (
-        fingerprint, season, set_name, card_number, card_number_num,
+        fingerprint, season, set_name, set_family, subset, card_number, card_number_num,
         player, players_json, team, teams_json, card_format,
         variant, serial_number, qty,
         is_rookie, is_auto, is_mem, is_insert, is_pc, for_trade,
@@ -360,7 +391,7 @@ export function createCardStore(dbPath) {
         protection, target_protection, photo_front, photo_back, split_group,
         created_at, updated_at
       ) VALUES (
-        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
@@ -375,7 +406,7 @@ export function createCardStore(dbPath) {
     deleteById: db.prepare('DELETE FROM cards WHERE id = ?'),
     updateFull: db.prepare(`
       UPDATE cards SET
-        fingerprint = ?, season = ?, set_name = ?, card_number = ?, card_number_num = ?,
+        fingerprint = ?, season = ?, set_name = ?, set_family = ?, subset = ?, card_number = ?, card_number_num = ?,
         player = ?, players_json = ?, team = ?, teams_json = ?, card_format = ?,
         variant = ?, serial_number = ?, qty = ?,
         is_rookie = ?, is_auto = ?, is_mem = ?, is_insert = ?, is_pc = ?, for_trade = ?,
@@ -414,6 +445,8 @@ export function createCardStore(dbPath) {
       clean.fingerprint,
       clean.season,
       clean.set_name,
+      clean.set_family,
+      clean.subset,
       clean.card_number,
       clean.card_number_num,
       clean.player,
@@ -465,12 +498,17 @@ export function createCardStore(dbPath) {
     if (!existing) return null;
     const settings = getSettings();
     const merged = { ...existing, ...raw };
+    if (raw.set_name !== undefined && raw.set_family === undefined && raw.set_name !== existing.set_name) {
+      merged.set_family = '';
+    }
     const clean = sanitizeCardInput(merged, settings, { isUpdate: true });
     const now = new Date().toISOString();
     stmts.updateFull.run(
       clean.fingerprint,
       clean.season,
       clean.set_name,
+      clean.set_family,
+      clean.subset,
       clean.card_number,
       clean.card_number_num,
       clean.player,
@@ -580,6 +618,8 @@ export function createCardStore(dbPath) {
       clean.fingerprint,
       clean.season,
       clean.set_name,
+      clean.set_family,
+      clean.subset,
       clean.card_number,
       clean.card_number_num,
       clean.player,
@@ -721,6 +761,10 @@ export function createCardStore(dbPath) {
       where.push('season = ?');
       params.push(filters.season);
     }
+    if (filters.set_family) {
+      where.push('set_family = ?');
+      params.push(filters.set_family);
+    }
     if (filters.set_name) {
       where.push('set_name = ?');
       params.push(filters.set_name);
@@ -758,6 +802,8 @@ export function createCardStore(dbPath) {
           OR lower(players_json) LIKE ?
           OR lower(card_number) LIKE ?
           OR lower(set_name) LIKE ?
+          OR lower(set_family) LIKE ?
+          OR lower(subset) LIKE ?
           OR lower(season) LIKE ?
           OR lower(team) LIKE ?
           OR lower(teams_json) LIKE ?
@@ -774,7 +820,7 @@ export function createCardStore(dbPath) {
         )`);
         const like = `%${cleanTok}%`;
         params.push(
-          like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like
+          like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like
         );
       }
     }
@@ -855,6 +901,16 @@ export function createCardStore(dbPath) {
       .all()
       .map((r) => r.set_name);
 
+    const set_families = db
+      .prepare("SELECT DISTINCT set_family FROM cards WHERE set_family != '' ORDER BY set_family ASC")
+      .all()
+      .map((r) => r.set_family);
+
+    const subsets = db
+      .prepare("SELECT DISTINCT subset FROM cards WHERE subset != '' ORDER BY subset ASC")
+      .all()
+      .map((r) => r.subset);
+
     const locations = db
       .prepare("SELECT DISTINCT location FROM cards WHERE location != '' ORDER BY location ASC")
       .all()
@@ -920,6 +976,8 @@ export function createCardStore(dbPath) {
       facets: {
         seasons,
         sets,
+        set_families,
+        subsets,
         locations,
         teams: [...teamSet].sort(),
         materials,
@@ -937,6 +995,7 @@ export function createCardStore(dbPath) {
       .prepare(`
         SELECT
           season,
+          set_family,
           set_name,
           COUNT(*) AS unique_cards,
           COALESCE(SUM(qty), 0) AS total_cards,
@@ -946,22 +1005,56 @@ export function createCardStore(dbPath) {
           SUM(CASE WHEN is_plate = 1 THEN 1 ELSE 0 END) AS plates,
           MAX(card_number_num) AS max_card_num
         FROM cards
-        GROUP BY season, set_name
-        ORDER BY season DESC, set_name ASC
+        GROUP BY season, set_family, set_name
+        ORDER BY season DESC, set_family ASC, set_name ASC
       `)
       .all();
 
     const cardsBySetStmt = db.prepare(`
-      SELECT id, card_number, card_number_num, player, team, variant, qty, is_rookie, is_plate, plate_color, material, thickness_pt, protection
+      SELECT id, card_number, card_number_num, player, team, subset, variant, qty, is_rookie, is_plate, plate_color, material, thickness_pt, protection
       FROM cards
       WHERE season = ? AND set_name = ?
       ORDER BY COALESCE(card_number_num, 9999999), lower(card_number), lower(player)
     `);
 
-    return groups.map((g) => ({
+    const flatSets = groups.map((g) => ({
       ...g,
+      set_family: g.set_family || inferSetFamily(g.set_name),
       cards: cardsBySetStmt.all(g.season, g.set_name)
     }));
+
+    // Group releases into parent Season + Product Family buckets (e.g. OPC -> Normal + Platinum, SP -> SP/SPA/SPGU/SPx, UD Series -> S1/S2/Extended)
+    const familyMap = new Map();
+    for (const s of flatSets) {
+      const famName = s.set_family || s.set_name || 'Other Sets';
+      const key = `${s.season}||${famName}`;
+      if (!familyMap.has(key)) {
+        familyMap.set(key, {
+          season: s.season,
+          set_family: famName,
+          unique_cards: 0,
+          total_cards: 0,
+          extra_copies: 0,
+          dupe_unique_cards: 0,
+          rookies: 0,
+          plates: 0,
+          releases: []
+        });
+      }
+      const fam = familyMap.get(key);
+      fam.unique_cards += s.unique_cards;
+      fam.total_cards += s.total_cards;
+      fam.extra_copies += s.extra_copies;
+      fam.dupe_unique_cards += s.dupe_unique_cards;
+      fam.rookies += s.rookies;
+      fam.plates += s.plates;
+      fam.releases.push(s);
+    }
+
+    return {
+      sets: flatSets,
+      families: [...familyMap.values()]
+    };
   }
 
   function getPlayerPc(playerName) {
@@ -1090,7 +1183,12 @@ export function createCardStore(dbPath) {
         const next = { ...existing };
 
         if (patch.season !== undefined) next.season = patch.season;
-        if (patch.set_name !== undefined) next.set_name = patch.set_name;
+        if (patch.set_name !== undefined) {
+          next.set_name = patch.set_name;
+          if (patch.set_family === undefined) next.set_family = '';
+        }
+        if (patch.set_family !== undefined) next.set_family = patch.set_family;
+        if (patch.subset !== undefined) next.subset = patch.subset;
         if (patch.location !== undefined) next.location = patch.location;
         if (patch.condition !== undefined && patch.condition !== '') next.condition = patch.condition;
         if (patch.material !== undefined && patch.material !== '') next.material = patch.material;

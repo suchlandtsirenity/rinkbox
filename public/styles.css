@@ -362,12 +362,68 @@ code {
 
 .intake-context-row {
   display: grid;
-  grid-template-columns: 120px minmax(190px, 1.4fr) minmax(150px, 1fr) 130px;
-  gap: 0.6rem;
+  grid-template-columns: 112px minmax(175px, 1.35fr) minmax(145px, 1fr) minmax(130px, 0.9fr) 118px;
+  gap: 0.55rem;
   padding: 0.6rem;
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border);
+}
+
+.set-family-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin-block-start: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  font-size: 0.78rem;
+}
+
+.set-family-label {
+  font-weight: 750;
+  color: var(--accent);
+  margin-inline-end: 0.15rem;
+}
+
+.sibling-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-block-size: 28px;
+  padding: 0.16rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sibling-pill:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.sibling-pill.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.sibling-pill.is-suggested {
+  border-color: var(--dupe-border);
+  box-shadow: 0 0 0 1px var(--dupe-border);
+}
+
+.sibling-pill-meta {
+  font-size: 0.69rem;
+  opacity: 0.8;
 }
 
 .intake-main-row {
@@ -1068,6 +1124,46 @@ th[aria-sort="descending"] .sort-icon::before { content: "↓"; opacity: 1; colo
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 0.9rem 1rem;
+}
+
+.family-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 0.95rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.family-card.deferred-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 280px;
+}
+
+.family-releases {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 3px solid var(--accent-soft);
+}
+
+.release-subcard {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 0.85rem;
+}
+
+.sibling-quick-add {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--text-muted);
 }
 
 .set-card.deferred-section {

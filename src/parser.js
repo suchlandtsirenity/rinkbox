@@ -170,7 +170,9 @@ export function csvEscape(value) {
 
 export const CSV_COLUMNS = [
   'season',
+  'set_family',
   'set_name',
+  'subset',
   'card_number',
   'player',
   'team',
@@ -283,12 +285,14 @@ export function parseCsv(text) {
 
     cards.push({
       season: pick(obj, 'season', 'year'),
+      set_family: pick(obj, 'set_family', 'product_line', 'family', 'brand_line'),
       set_name: pick(obj, 'set_name', 'set', 'brand', 'product'),
+      subset: pick(obj, 'subset', 'sub_set', 'insert_set'),
       card_number: pick(obj, 'card_number', 'number', 'card_num', 'card_no', '#'),
       player,
       team: parseTeamsList(pick(obj, 'team', 'teams', 'club')).join(' / '),
       card_format: pick(obj, 'card_format', 'format'),
-      variant: pick(obj, 'variant', 'parallel', 'subset', 'insert') || 'Base',
+      variant: pick(obj, 'variant', 'parallel', 'insert') || 'Base',
       serial_number: pick(obj, 'serial_number', 'serial', 'numbered', 'print_run'),
       qty: Number.parseInt(pick(obj, 'qty', 'quantity', 'count') || '1', 10) || 1,
       material: pick(obj, 'material', 'stock', 'card_stock'),

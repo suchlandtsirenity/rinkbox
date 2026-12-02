@@ -134,7 +134,7 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
       }
 
       if (pathname === '/api/sets' && method === 'GET') {
-        return sendJson(res, 200, { sets: store.getSetsOverview() });
+        return sendJson(res, 200, store.getSetsOverview());
       }
 
       if (pathname === '/api/pc' && method === 'GET') {
@@ -149,6 +149,7 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
       if (pathname === '/api/matches' && method === 'GET') {
         const matches = store.findMatches({
           season: searchParams.get('season') || '',
+          set_family: searchParams.get('set_family') || '',
           set_name: searchParams.get('set_name') || '',
           card_number: searchParams.get('card_number') || '',
           player: searchParams.get('player') || '',
@@ -162,6 +163,7 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
           q: searchParams.get('q') || '',
           view: searchParams.get('view') || 'all',
           season: searchParams.get('season') || '',
+          set_family: searchParams.get('set_family') || '',
           set_name: searchParams.get('set_name') || '',
           team: searchParams.get('team') || '',
           location: searchParams.get('location') || '',

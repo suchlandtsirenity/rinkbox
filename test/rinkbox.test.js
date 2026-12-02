@@ -310,6 +310,86 @@ test('CSV export/import roundtrip preserves v2 fields (material, pt, protection,
   }
 });
 
+test('set families group OPC, SP, and Upper Deck Series cleanly with per-release stock defaults & subsets', () => {
+  const store = createCardStore(':memory:');
+  try {
+    const opcPaper = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'O-Pee-Chee',
+      subset: 'Marquee Rookies',
+      card_number: '558',
+      player: 'Connor Zary',
+      team: 'CGY'
+    });
+    const opcPlat = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'O-Pee-Chee Platinum',
+      subset: 'Marquee Rookies',
+      card_number: '214',
+      player: 'Connor Zary',
+      team: 'CGY'
+    });
+    const spBase = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'SP',
+      card_number: '10',
+      player: 'Connor Zary',
+      team: 'CGY'
+    });
+    const spAuth = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'SP Authentic',
+      subset: 'Future Watch',
+      card_number: '148',
+      player: 'Connor Zary',
+      team: 'CGY'
+    });
+    const spgu = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'SP Game Used',
+      card_number: '122',
+      player: 'Connor Zary',
+      team: 'CGY'
+    });
+    const spx = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'SPx',
+      card_number: '55',
+      player: 'Connor Zary',
+      team: 'CGY'
+    });
+
+    assert.equal(opcPaper.card.set_family, 'O-Pee-Chee (OPC)');
+    assert.equal(opcPaper.card.material, 'Soft / Vintage');
+    assert.equal(opcPaper.card.thickness_pt, 35);
+
+    assert.equal(opcPlat.card.set_family, 'O-Pee-Chee (OPC)');
+    assert.equal(opcPlat.card.material, 'Chrome');
+    assert.equal(opcPlat.card.thickness_pt, 55);
+    assert.equal(opcPlat.card.protection, 'Outer Sleeve');
+
+    assert.equal(spBase.card.set_family, 'SP');
+    assert.equal(spAuth.card.set_family, 'SP');
+    assert.equal(spgu.card.set_family, 'SP');
+    assert.equal(spgu.card.thickness_pt, 100);
+    assert.equal(spx.card.set_family, 'SP');
+    assert.equal(spx.card.thickness_pt, 75);
+
+    // Filter entire SP product line at once
+    const spLine = store.listCards({ set_family: 'SP' });
+    assert.equal(spLine.total, 4);
+
+    // Nested Sets overview groups releases under each family
+    const overview = store.getSetsOverview();
+    const spFam = overview.families.find((f) => f.set_family === 'SP');
+    const opcFam = overview.families.find((f) => f.set_family === 'O-Pee-Chee (OPC)');
+    assert.equal(spFam.releases.length, 4);
+    assert.equal(opcFam.releases.length, 2);
+  } finally {
+    store.close();
+  }
+});
+
 test('HTTP server v2 endpoints (settings, split, bulk-lines, pc, supplies, photo upload)', async () => {
   const tmpPhotos = fs.mkdtempSync(path.join(os.tmpdir(), 'rinkbox-photos-'));
   const { server } = createAppServer({ dbPath: ':memory:', photosDir: tmpPhotos });
@@ -321,13 +401,13 @@ test('HTTP server v2 endpoints (settings, split, bulk-lines, pc, supplies, photo
     const sampleRes = await fetch(`${base}/api/sample`, { method: 'POST' });
     assert.equal(sampleRes.status, 200);
     const sampleData = await sampleRes.json();
-    assert.equal(sampleData.created, 24);
+    assert.equal(sampleData.created, 29);
 
-    // PC endpoint pulls Connor Zary singles + quad + Cyan plate
+    // PC endpoint pulls Connor Zary singles + quad + Cyan plate + OPC/SP cards
     const pcRes = await fetch(`${base}/api/pc?player=Connor%20Zary`);
     assert.equal(pcRes.status, 200);
     const pcData = await pcRes.json();
-    assert.equal(pcData.stats.unique, 5);
+    assert.equal(pcData.stats.unique, 9);
     assert.equal(pcData.stats.plates, 1);
     assert.equal(pcData.stats.multi_player, 1);
 
@@ -335,7 +415,15 @@ test('HTTP server v2 endpoints (settings, split, bulk-lines, pc, supplies, photo
     const supRes = await fetch(`${base}/api/supplies-needed`);
     assert.equal(supRes.status, 200);
     const supData = await supRes.json();
-    assert.equal(supData.total_cards_needing_upgrade, 3);
+    assert.equal(supData.total_cards_needing_upgrade, 5);
+
+    // Nested sets endpoint
+    const setsRes = await fetch(`${base}/api/sets`);
+    assert.equal(setsRes.status, 200);
+    const setsData = await setsRes.json();
+    assert.ok(setsData.families.some((f) => f.set_family === 'Upper Deck Series' && f.releases.length === 3));
+    assert.ok(setsData.families.some((f) => f.set_family === 'O-Pee-Chee (OPC)' && f.releases.length === 2));
+    assert.ok(setsData.families.some((f) => f.set_family === 'SP' && f.releases.length === 2));
 
     // Settings update
     const setRes = await fetch(`${base}/api/settings`, {

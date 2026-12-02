@@ -47,43 +47,210 @@ export const NHL_TEAMS = [
   { code: 'CHK', name: 'Checklist / Team Card' }
 ];
 
-export const POPULAR_SETS = [
-  'Upper Deck Series 1',
-  'Upper Deck Series 2',
-  'Upper Deck Extended Series',
-  'Upper Deck Allure',
-  'O-Pee-Chee',
-  'O-Pee-Chee Platinum',
-  'Tim Hortons',
-  'Upper Deck MVP',
-  'Upper Deck Artifacts',
-  'Upper Deck SP Authentic',
-  'Upper Deck SPx',
-  'Upper Deck Ice',
-  'Upper Deck Synergy',
-  'Upper Deck Trilogy',
-  'Upper Deck Metal Universe',
-  'Upper Deck Credentials',
-  'Upper Deck Premier',
-  'Upper Deck Stature',
-  'Upper Deck Black Diamond',
-  'Upper Deck Clear Cut',
-  'Upper Deck The Cup',
-  'Upper Deck Parkhurst',
-  'Parkhurst',
-  'Score',
-  'Pro Set',
-  'Topps',
-  'Topps Chrome',
-  'Fleer Ultra',
-  'Pinnacle',
-  'Donruss',
-  'Panini Prizm',
-  'Panini Certified',
-  'Panini Select',
-  'Bowman',
-  'Pacific'
+export const PRODUCT_FAMILIES = [
+  {
+    family: 'Upper Deck Series',
+    short: 'UD Series',
+    members: [
+      { name: 'Upper Deck Series 1', label: 'Series 1', material: 'Standard', thickness_pt: 35, range: [1, 250] },
+      { name: 'Upper Deck Series 2', label: 'Series 2', material: 'Standard', thickness_pt: 35, range: [251, 500] },
+      { name: 'Upper Deck Extended Series', label: 'Extended', material: 'Standard', thickness_pt: 35, range: [501, 750] }
+    ],
+    subsets: ['Base', 'Young Guns', 'UD Canvas', 'Dazzlers', 'UD Portraits', 'OPC Glossy', '1st Round Rookies', 'Honor Roll']
+  },
+  {
+    family: 'O-Pee-Chee (OPC)',
+    short: 'OPC',
+    members: [
+      { name: 'O-Pee-Chee', label: 'Normal (Paper)', material: 'Soft / Vintage', thickness_pt: 35 },
+      { name: 'O-Pee-Chee Platinum', label: 'Platinum (Chrome)', material: 'Chrome', thickness_pt: 55 },
+      { name: 'O-Pee-Chee Premier', label: 'Premier', material: 'Standard', thickness_pt: 75 },
+      { name: 'O-Pee-Chee Glossy', label: 'Glossy', material: 'Foil / Metal', thickness_pt: 35 }
+    ],
+    subsets: ['Base', 'Marquee Rookies', 'Retro', 'Playing Cards', 'OPC Premier', 'All-Stars']
+  },
+  {
+    family: 'SP',
+    short: 'SP',
+    members: [
+      { name: 'SP', label: 'SP (Base / Retail)', material: 'Standard', thickness_pt: 35 },
+      { name: 'SP Authentic', label: 'SP Authentic', material: 'Standard', thickness_pt: 35 },
+      { name: 'SP Game Used', label: 'SP Game Used', material: 'Relic / Patch', thickness_pt: 100 },
+      { name: 'SPx', label: 'SPx', material: 'Foil / Metal', thickness_pt: 75 },
+      { name: 'SP Legends', label: 'SP Legends', material: 'Standard', thickness_pt: 35 }
+    ],
+    subsets: ['Base', 'Future Watch', 'Future Watch Auto', 'Sign of the Times', 'Authentic Rookies', 'Draft Day Marks', 'Banner Year', 'Shadow Box']
+  },
+  {
+    family: 'Upper Deck Ice',
+    short: 'UD Ice',
+    members: [
+      { name: 'Upper Deck Ice', label: 'Ice', material: 'Acetate', thickness_pt: 55 },
+      { name: 'Exquisite Collection', label: 'Exquisite (Bonus)', material: 'Standard', thickness_pt: 130 }
+    ],
+    subsets: ['Base', 'Ice Premieres', 'Sub Zero', 'Ice Crystals', 'Exquisite Rookies']
+  },
+  {
+    family: 'Upper Deck Allure',
+    short: 'Allure',
+    members: [
+      { name: 'Upper Deck Allure', label: 'Allure (Chrome)', material: 'Chrome', thickness_pt: 55 }
+    ],
+    subsets: ['Base', 'Rookies', 'Color Flow', 'Iced Out', 'Quartz', 'Lumber Masters', 'Doubloons']
+  },
+  {
+    family: 'Upper Deck Artifacts',
+    short: 'Artifacts',
+    members: [
+      { name: 'Upper Deck Artifacts', label: 'Artifacts', material: 'Standard', thickness_pt: 55 }
+    ],
+    subsets: ['Base', 'Stars', 'Rookies', 'Rookie Redemptions', 'Frozen Artifacts', 'Tundra Tandems', 'Aurum']
+  },
+  {
+    family: 'Tim Hortons',
+    short: 'Tim Hortons',
+    members: [
+      { name: 'Tim Hortons', label: 'Main Set', material: 'Foil / Metal', thickness_pt: 35 },
+      { name: 'Tim Hortons Legends', label: 'Legends', material: 'Foil / Metal', thickness_pt: 35 },
+      { name: 'Tim Hortons Greatest Duos', label: 'Greatest Duos', material: 'Foil / Metal', thickness_pt: 35 }
+    ],
+    subsets: ['Base', 'Red Die-Cut', 'Superstar Showcase', 'InMotion Phenoms', 'Trios', 'Franchise Trios', 'Top Line Talent']
+  },
+  {
+    family: 'Upper Deck High-End',
+    short: 'UD High-End',
+    members: [
+      { name: 'Upper Deck Premier', label: 'Premier', material: 'Relic / Patch', thickness_pt: 130 },
+      { name: 'Upper Deck The Cup', label: 'The Cup', material: 'Relic / Patch', thickness_pt: 180 },
+      { name: 'Upper Deck Black Diamond', label: 'Black Diamond', material: 'Standard', thickness_pt: 130 },
+      { name: 'Upper Deck Stature', label: 'Stature', material: 'Standard', thickness_pt: 75 },
+      { name: 'Upper Deck Clear Cut', label: 'Clear Cut', material: 'Acetate', thickness_pt: 55 },
+      { name: 'Upper Deck Trilogy', label: 'Trilogy', material: 'Standard', thickness_pt: 55 },
+      { name: 'Upper Deck Synergy', label: 'Synergy', material: 'Foil / Metal', thickness_pt: 55 },
+      { name: 'Upper Deck Credentials', label: 'Credentials', material: 'Standard', thickness_pt: 55 },
+      { name: 'Upper Deck Engrained', label: 'Engrained', material: 'Oddball', thickness_pt: 100 }
+    ],
+    subsets: ['Base', 'Rookies', 'Mega Patch', 'Quad Tag', 'Rookie Patch Auto', 'Signature Renditions']
+  },
+  {
+    family: 'Upper Deck Value',
+    short: 'UD Value',
+    members: [
+      { name: 'Upper Deck MVP', label: 'MVP', material: 'Standard', thickness_pt: 35 },
+      { name: 'Upper Deck Parkhurst', label: 'Parkhurst', material: 'Standard', thickness_pt: 35 },
+      { name: 'Parkhurst Champions', label: 'Parkhurst Champions', material: 'Soft / Vintage', thickness_pt: 35 }
+    ],
+    subsets: ['Base', 'Silver Script', 'Colors & Contours', 'Ice Battles', 'Rookie']
+  },
+  {
+    family: 'Fleer / SkyBox',
+    short: 'Fleer / Metal',
+    members: [
+      { name: 'Upper Deck Metal Universe', label: 'Metal Universe', material: 'Foil / Metal', thickness_pt: 55 },
+      { name: 'Fleer Ultra', label: 'Fleer Ultra', material: 'Standard', thickness_pt: 35 },
+      { name: 'Fleer Showcase', label: 'Fleer Showcase', material: 'Standard', thickness_pt: 55 },
+      { name: 'Fleer', label: 'Fleer', material: 'Soft / Vintage', thickness_pt: 35 }
+    ],
+    subsets: ['Base', 'Precious Metal Gems (PMG)', 'Jambalaya', 'Retro', 'Hot Prospects']
+  },
+  {
+    family: 'Topps / Bowman',
+    short: 'Topps',
+    members: [
+      { name: 'Topps', label: 'Topps', material: 'Soft / Vintage', thickness_pt: 35 },
+      { name: 'Topps Chrome', label: 'Topps Chrome', material: 'Chrome', thickness_pt: 55 },
+      { name: 'Topps Heritage', label: 'Topps Heritage', material: 'Soft / Vintage', thickness_pt: 35 },
+      { name: 'Bowman', label: 'Bowman', material: 'Standard', thickness_pt: 35 }
+    ],
+    subsets: ['Base', 'Refractor', 'Rookies']
+  },
+  {
+    family: 'Panini',
+    short: 'Panini',
+    members: [
+      { name: 'Panini Prizm', label: 'Prizm', material: 'Chrome', thickness_pt: 55 },
+      { name: 'Panini Select', label: 'Select', material: 'Chrome', thickness_pt: 55 },
+      { name: 'Panini Certified', label: 'Certified', material: 'Foil / Metal', thickness_pt: 55 },
+      { name: 'Panini Contenders', label: 'Contenders', material: 'Standard', thickness_pt: 35 },
+      { name: 'Panini Crown Royale', label: 'Crown Royale', material: 'Standard', thickness_pt: 75 },
+      { name: 'Panini Dominion', label: 'Dominion', material: 'Relic / Patch', thickness_pt: 130 },
+      { name: 'Panini Score', label: 'Score', material: 'Standard', thickness_pt: 35 },
+      { name: 'Panini Pinnacle', label: 'Pinnacle', material: 'Standard', thickness_pt: 35 }
+    ],
+    subsets: ['Base', 'Rookie Auto', 'Silhouette', 'Mirror', 'Net Cam']
+  },
+  {
+    family: '90s / Classic',
+    short: 'Classic',
+    members: [
+      { name: 'Score', label: 'Score', material: 'Soft / Vintage', thickness_pt: 35 },
+      { name: 'Pro Set', label: 'Pro Set', material: 'Soft / Vintage', thickness_pt: 35 },
+      { name: 'Pro Set Platinum', label: 'Pro Set Platinum', material: 'Standard', thickness_pt: 35 },
+      { name: 'Parkhurst', label: 'Parkhurst', material: 'Soft / Vintage', thickness_pt: 35 },
+      { name: 'Pacific', label: 'Pacific', material: 'Standard', thickness_pt: 35 },
+      { name: 'Donruss', label: 'Donruss', material: 'Standard', thickness_pt: 35 },
+      { name: 'Pinnacle', label: 'Pinnacle', material: 'Standard', thickness_pt: 35 }
+    ],
+    subsets: ['Base', 'Rookies', 'Inserts']
+  }
 ];
+
+export const POPULAR_SETS = PRODUCT_FAMILIES.flatMap((f) => f.members.map((m) => m.name));
+
+export function findProductFamily(setName) {
+  const s = String(setName || '').trim().toLowerCase();
+  if (!s) return null;
+
+  // 1. Exact member match
+  for (const fam of PRODUCT_FAMILIES) {
+    if (fam.members.some((m) => m.name.toLowerCase() === s)) return fam;
+  }
+
+  // 2. Smart prefix / keyword matching for common abbreviations (OPC, SP, UD S1/S2/Extended)
+  if (/^(upper\s+deck\s+)?(series\s*[12]|s[12]\b|extended|flagship)/.test(s) || s === 'upper deck') {
+    return PRODUCT_FAMILIES.find((f) => f.family === 'Upper Deck Series');
+  }
+  if (/^(o-?pee-?chee|opc)\b/.test(s)) {
+    return PRODUCT_FAMILIES.find((f) => f.family === 'O-Pee-Chee (OPC)');
+  }
+  if (/^(upper\s+deck\s+)?sp(\s|$|x|gu|a)/.test(s)) {
+    return PRODUCT_FAMILIES.find((f) => f.family === 'SP');
+  }
+  if (/tim\s+hortons/.test(s)) {
+    return PRODUCT_FAMILIES.find((f) => f.family === 'Tim Hortons');
+  }
+  if (/exquisite|upper\s+deck\s+ice|\bice\b/.test(s)) {
+    return PRODUCT_FAMILIES.find((f) => f.family === 'Upper Deck Ice');
+  }
+  if (/allure/.test(s)) return PRODUCT_FAMILIES.find((f) => f.family === 'Upper Deck Allure');
+  if (/artifacts/.test(s)) return PRODUCT_FAMILIES.find((f) => f.family === 'Upper Deck Artifacts');
+  if (/metal\s+universe|fleer|skybox/.test(s)) return PRODUCT_FAMILIES.find((f) => f.family === 'Fleer / SkyBox');
+  if (/topps|bowman/.test(s)) return PRODUCT_FAMILIES.find((f) => f.family === 'Topps / Bowman');
+  if (/panini|prizm|dominion|contenders/.test(s)) return PRODUCT_FAMILIES.find((f) => f.family === 'Panini');
+  if (/pro\s+set|score|parkhurst|pacific|donruss|pinnacle/.test(s)) {
+    return PRODUCT_FAMILIES.find((f) => f.family === '90s / Classic');
+  }
+
+  return null;
+}
+
+export function inferSetFamily(setName, explicitFamily = '') {
+  const exp = String(explicitFamily || '').trim();
+  if (exp) return exp;
+  const fam = findProductFamily(setName);
+  if (fam) return fam.family;
+  return String(setName || '').trim();
+}
+
+export function getMemberStockDefault(setName) {
+  const s = String(setName || '').trim().toLowerCase();
+  if (!s) return null;
+  for (const fam of PRODUCT_FAMILIES) {
+    const member = fam.members.find((m) => m.name.toLowerCase() === s);
+    if (member) return { material: member.material, thickness_pt: member.thickness_pt };
+  }
+  return null;
+}
 
 export const CONDITIONS = [
   { value: 'MT', label: 'Mint (MT)' },
@@ -266,7 +433,7 @@ export function evaluateProtectionRules(card, settings = DEFAULT_SETTINGS) {
   const baseProt = settings?.base_defaults?.protection || 'Inner Sleeve';
   const playersLower = parsePlayersList(card.players || card.player).map((p) => p.toLowerCase());
   const fullPlayerStr = String(card.player || '').toLowerCase();
-  const setLower = String(card.set_name || '').toLowerCase();
+  const setLower = [card.set_name, card.set_family, card.subset].filter(Boolean).join(' ').toLowerCase();
   const materialLower = String(card.material || '').toLowerCase();
   const pt = Number(card.thickness_pt) || Number(settings?.base_defaults?.thickness_pt) || 35;
 

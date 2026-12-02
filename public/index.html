@@ -88,7 +88,11 @@
           </div>
           <div class="field">
             <label for="in-set">Brand / Set</label>
-            <input id="in-set" name="set_name" list="dl-sets" placeholder="Upper Deck Series 1">
+            <input id="in-set" name="set_name" list="dl-sets" placeholder="Upper Deck Series 1, OPC, SP...">
+          </div>
+          <div class="field">
+            <label for="in-subset">Subset / Insert</label>
+            <input id="in-subset" name="subset" list="dl-subsets" placeholder="Optional (Young Guns, Retro...)">
           </div>
           <div class="field">
             <label for="in-location">Box / Binder</label>
@@ -109,6 +113,9 @@
             </select>
           </div>
         </div>
+
+        <!-- Inline Sibling Set Switcher (auto-appears for OPC, SP, UD Series, Ice, Tim Hortons, etc.) -->
+        <div id="set-family-strip" class="set-family-strip" hidden aria-label="Related sub-sets in this product line"></div>
 
         <!-- Primary rapid card row -->
         <div class="intake-main-row">
@@ -276,6 +283,7 @@
 
         <div class="filter-selects">
           <select id="filter-season" aria-label="Filter by season"><option value="">All seasons</option></select>
+          <select id="filter-family" aria-label="Filter by product line"><option value="">All product lines</option></select>
           <select id="filter-set" aria-label="Filter by set"><option value="">All sets</option></select>
           <select id="filter-team" aria-label="Filter by team"><option value="">All teams</option></select>
           <select id="filter-material" aria-label="Filter by material"><option value="">All stocks</option></select>
@@ -434,6 +442,7 @@
   <!-- Shared Datalists -->
   <datalist id="dl-seasons"></datalist>
   <datalist id="dl-sets"></datalist>
+  <datalist id="dl-subsets"></datalist>
   <datalist id="dl-locations"></datalist>
   <datalist id="dl-players"></datalist>
   <datalist id="dl-teams"></datalist>
@@ -715,9 +724,13 @@
           <label for="ed-season">Season</label>
           <input id="ed-season" name="season" list="dl-seasons">
         </div>
-        <div class="field field-span-2">
+        <div class="field">
           <label for="ed-set">Brand / Set</label>
           <input id="ed-set" name="set_name" list="dl-sets">
+        </div>
+        <div class="field">
+          <label for="ed-subset">Subset / Insert Line</label>
+          <input id="ed-subset" name="subset" list="dl-subsets" placeholder="e.g. Young Guns, Marquee Rookies">
         </div>
         <div class="field">
           <label for="ed-number">Card #</label>
