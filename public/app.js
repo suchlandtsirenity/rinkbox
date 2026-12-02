@@ -152,12 +152,126 @@ function setupDialogs() {
   });
 }
 
-// --- Color scheme 3-state control ---
+// --- Themes, Display Options & Scroll-State Header ---
+const UI_THEMES = [
+  { id: 'ice', name: 'Rink Ice', desc: 'Crisp arena blue', dots: ['#f4f6f9', '#1552b8', '#f59e0b'] },
+  { id: 'flames', name: 'Flames C of Red', desc: 'Calgary crimson & gold', dots: ['#faf5f2', '#b91c2e', '#d97706'] },
+  { id: 'vintage', name: 'Original Six', desc: 'OPC cream & heritage green', dots: ['#f4efe6', '#166534', '#d97706'] },
+  { id: 'allure', name: 'Allure Chrome', desc: 'Prism violet & obsidian', dots: ['#f4f2fa', '#6d28d9', '#f472b6'] },
+  { id: 'frost', name: 'Nordic Frost', desc: 'Glacial cyan-teal', dots: ['#eef7f8', '#0e7490', '#f59e0b'] },
+  { id: 'rose', name: 'Arena Rose', desc: 'Blush ivory & berry', dots: ['#faf3f6', '#be185d', '#f59e0b'] },
+  { id: 'mono', name: 'High Contrast', desc: '7:1+ sharp ink ledger', dots: ['#ffffff', '#111114', '#767682'] }
+];
+
+const DEFAULT_UI_PREFS = {
+  theme: 'ice',
+  density: 'comfortable',
+  corners: 'rounded',
+  layout: 'table',
+  intakeCollapsed: false,
+  showColStock: true,
+  showColProt: true,
+  showColBox: true,
+  autoHideHeader: true
+};
+
+let uiPrefs = { ...DEFAULT_UI_PREFS };
+
+function loadUiPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('rinkbox-ui-prefs') || '{}');
+    uiPrefs = { ...DEFAULT_UI_PREFS, ...raw };
+  } catch {
+    uiPrefs = { ...DEFAULT_UI_PREFS };
+  }
+}
+
+function saveUiPrefs() {
+  try {
+    localStorage.setItem('rinkbox-ui-prefs', JSON.stringify(uiPrefs));
+  } catch {}
+}
+
+function applyUiPrefs() {
+  const root = document.documentElement;
+  if (uiPrefs.theme && uiPrefs.theme !== 'ice') root.dataset.theme = uiPrefs.theme;
+  else delete root.dataset.theme;
+
+  if (uiPrefs.density && uiPrefs.density !== 'comfortable') root.dataset.density = uiPrefs.density;
+  else delete root.dataset.density;
+
+  if (uiPrefs.corners && uiPrefs.corners !== 'rounded') root.dataset.corners = uiPrefs.corners;
+  else delete root.dataset.corners;
+
+  if (uiPrefs.autoHideHeader) root.dataset.autoHideHeader = '1';
+  else {
+    delete root.dataset.autoHideHeader;
+    $('.app-header')?.classList.remove('is-hidden');
+  }
+
+  // Table column visibility
+  const table = $('#cards-table');
+  if (table) {
+    table.classList.toggle('hide-col-stock', !uiPrefs.showColStock);
+    table.classList.toggle('hide-col-prot', !uiPrefs.showColProt);
+    table.classList.toggle('hide-col-box', !uiPrefs.showColBox);
+  }
+
+  // Collapsible Quick Entry
+  const body = $('#intake-body');
+  const toggleBtn = $('#btn-toggle-intake');
+  if (body && toggleBtn) {
+    body.hidden = Boolean(uiPrefs.intakeCollapsed);
+    toggleBtn.setAttribute('aria-expanded', String(!uiPrefs.intakeCollapsed));
+  }
+
+  // Layout switcher buttons
+  for (const btn of $$('[data-layout-mode]')) {
+    const active = btn.dataset.layoutMode === uiPrefs.layout;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+
+  // Sync settings controls
+  for (const r of $$('input[name="ui-theme"]')) r.checked = r.value === uiPrefs.theme;
+  for (const r of $$('input[name="ui-density"]')) r.checked = r.value === uiPrefs.density;
+  for (const r of $$('input[name="ui-corners"]')) r.checked = r.value === uiPrefs.corners;
+  if ($('#opt-col-stock')) $('#opt-col-stock').checked = Boolean(uiPrefs.showColStock);
+  if ($('#opt-col-prot')) $('#opt-col-prot').checked = Boolean(uiPrefs.showColProt);
+  if ($('#opt-col-box')) $('#opt-col-box').checked = Boolean(uiPrefs.showColBox);
+  if ($('#opt-auto-hide-header')) $('#opt-auto-hide-header').checked = Boolean(uiPrefs.autoHideHeader);
+
+  // Sync table vs grid visibility if cards are loaded
+  if (state.cards.length) {
+    $('#table-wrapper').hidden = uiPrefs.layout === 'grid';
+    $('#cards-grid-view').hidden = uiPrefs.layout !== 'grid';
+  }
+}
+
 function setupThemeControl() {
   const meta = $('meta[name="color-scheme"]');
   const radios = $$('input[name="theme-mode"]');
 
-  function syncThemeUI() {
+  // Render visual theme swatch cards
+  const swatchGrid = $('#theme-swatch-grid');
+  if (swatchGrid) {
+    swatchGrid.innerHTML = UI_THEMES.map(
+      (t) => `
+      <label class="theme-swatch">
+        <input type="radio" name="ui-theme" value="${t.id}">
+        <span class="theme-swatch-head">
+          <span>${escapeHtml(t.name)}</span>
+          <span class="theme-swatch-dots" aria-hidden="true">
+            ${t.dots.map((c) => `<span class="swatch-dot" style="background:${c}"></span>`).join('')}
+          </span>
+        </span>
+        <span class="theme-swatch-desc">${escapeHtml(t.desc)}</span>
+      </label>
+    `
+    ).join('');
+  }
+
+  function syncColorSchemeUI() {
     let stored = null;
     try {
       stored = localStorage.getItem('color-scheme');
@@ -179,11 +293,98 @@ function setupThemeControl() {
     });
   }
 
-  window.addEventListener('storage', (e) => {
-    if (e.key === 'color-scheme') syncThemeUI();
+  for (const r of $$('input[name="ui-theme"]')) {
+    r.addEventListener('change', () => {
+      if (!r.checked) return;
+      uiPrefs.theme = r.value;
+      saveUiPrefs();
+      applyUiPrefs();
+    });
+  }
+
+  for (const r of $$('input[name="ui-density"]')) {
+    r.addEventListener('change', () => {
+      if (!r.checked) return;
+      uiPrefs.density = r.value;
+      saveUiPrefs();
+      applyUiPrefs();
+    });
+  }
+
+  for (const r of $$('input[name="ui-corners"]')) {
+    r.addEventListener('change', () => {
+      if (!r.checked) return;
+      uiPrefs.corners = r.value;
+      saveUiPrefs();
+      applyUiPrefs();
+    });
+  }
+
+  for (const [id, key] of [
+    ['#opt-col-stock', 'showColStock'],
+    ['#opt-col-prot', 'showColProt'],
+    ['#opt-col-box', 'showColBox'],
+    ['#opt-auto-hide-header', 'autoHideHeader']
+  ]) {
+    $(id)?.addEventListener('change', (e) => {
+      uiPrefs[key] = e.target.checked;
+      saveUiPrefs();
+      applyUiPrefs();
+    });
+  }
+
+  $('#btn-toggle-intake')?.addEventListener('click', () => {
+    uiPrefs.intakeCollapsed = !uiPrefs.intakeCollapsed;
+    saveUiPrefs();
+    applyUiPrefs();
   });
 
-  syncThemeUI();
+  for (const btn of $$('[data-layout-mode]')) {
+    btn.addEventListener('click', () => {
+      uiPrefs.layout = btn.dataset.layoutMode;
+      saveUiPrefs();
+      applyUiPrefs();
+      if (uiPrefs.layout === 'grid') renderBinderGrid(state.cards);
+    });
+  }
+
+  $('#btn-reset-ui-prefs')?.addEventListener('click', () => {
+    uiPrefs = { ...DEFAULT_UI_PREFS };
+    saveUiPrefs();
+    try { localStorage.removeItem('color-scheme'); } catch {}
+    syncColorSchemeUI();
+    applyUiPrefs();
+    showToast('Reset theme and display options to defaults.');
+  });
+
+  // Scroll-state auto-hide header fallback for browsers without container-type: scroll-state
+  if (!CSS.supports('container-type', 'scroll-state')) {
+    const bar = $('.app-header');
+    let lastY = window.scrollY;
+    window.addEventListener(
+      'scroll',
+      () => {
+        if (!uiPrefs.autoHideHeader || !bar) return;
+        const y = Math.max(0, Math.min(window.scrollY, document.documentElement.scrollHeight - window.innerHeight));
+        if (y === lastY) return;
+        bar.classList.toggle('is-hidden', y > lastY && y > bar.offsetHeight);
+        lastY = y;
+      },
+      { passive: true }
+    );
+  }
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'color-scheme') syncColorSchemeUI();
+    if (e.key === 'rinkbox-ui-prefs') {
+      loadUiPrefs();
+      applyUiPrefs();
+    }
+  });
+
+  loadUiPrefs();
+  syncColorSchemeUI();
+  applyUiPrefs();
 }
 
 // --- Static Datalists & Selects ---
@@ -622,7 +823,7 @@ function buildCardRow(c, index) {
     </td>
     <td data-value="${escapeHtml(c.protection || '')}">
       <div>${escapeHtml(c.protection || 'Inner Sleeve')}</div>
-      ${c.needs_upgrade ? `<div class="tag-row"><span class="badge badge-upgrade">Needs ${escapeHtml(c.target_protection)}</span></div>` : ''}
+      ${c.needs_upgrade ? `<div class="tag-row"><span class="badge badge-upgrade">⚠ Needs ${escapeHtml(c.target_protection)}</span></div>` : ''}
     </td>
     <td data-value="${c.qty}">
       <div class="qty-cell">
@@ -687,6 +888,8 @@ function renderTable(data) {
   if (!data.items.length) {
     tbody.innerHTML = '';
     wrapper.hidden = true;
+    $('#cards-grid-view').hidden = true;
+    $('#cards-grid-view').innerHTML = '';
     empty.hidden = false;
     const totalOwned = state.summary?.stats.unique_cards || 0;
     if (totalOwned === 0) {
@@ -707,15 +910,73 @@ function renderTable(data) {
   }
 
   empty.hidden = true;
-  wrapper.hidden = false;
+  wrapper.hidden = uiPrefs.layout === 'grid';
+  $('#cards-grid-view').hidden = uiPrefs.layout !== 'grid';
 
   const frag = document.createDocumentFragment();
   data.items.forEach((card, i) => frag.appendChild(buildCardRow(card, i)));
   tbody.innerHTML = '';
   tbody.appendChild(frag);
 
+  if (uiPrefs.layout === 'grid') {
+    renderBinderGrid(data.items);
+  }
+
   for (const th of $$('#cards-table thead th')) th.removeAttribute('aria-sort');
   $('#select-all-visible').checked = false;
+}
+
+function renderBinderGrid(items) {
+  const grid = $('#cards-grid-view');
+  if (!grid) return;
+  grid.innerHTML = items
+    .map((c, idx) => {
+      const extras = Math.max(0, c.qty - 1);
+      const tags = [];
+      if (c.card_format && c.card_format !== 'Single') tags.push(`<span class="badge badge-multi">${escapeHtml(c.card_format)}</span>`);
+      const pb = plateBadgeHtml(c);
+      if (pb) tags.push(pb);
+      if (c.is_rookie) tags.push('<span class="badge badge-rc">RC</span>');
+      if (c.is_auto) tags.push('<span class="badge badge-hit">AUTO</span>');
+      if (c.is_mem) tags.push('<span class="badge badge-hit">MEM</span>');
+      if (c.serial_number) tags.push(`<span class="badge badge-hit">${escapeHtml(c.serial_number)}</span>`);
+      if (c.is_pc) tags.push('<span class="badge badge-pc">★ PC</span>');
+      if (c.for_trade) tags.push('<span class="badge badge-trade">TRADE</span>');
+
+      const setLine = [c.season, c.set_name].filter(Boolean).join(' · ');
+      const subLine = [c.subset, c.variant && c.variant !== 'Base' ? c.variant : ''].filter(Boolean).join(' · ');
+      return `
+        <article class="binder-tile${idx >= 12 ? ' deferred-section' : ''}">
+          ${c.photo_front ? `<img class="binder-tile-photo" src="/photos/${encodeURIComponent(c.photo_front)}" alt="${escapeHtml(c.player)} card photo" loading="lazy">` : ''}
+          <div class="binder-tile-top">
+            <div>
+              <div class="player-name">${escapeHtml(c.player)}</div>
+              <div class="set-variant">${escapeHtml(setLine)}${c.card_number ? ` · <span class="card-num-mono">#${escapeHtml(c.card_number)}</span>` : ''}</div>
+              ${subLine ? `<div class="set-variant">${escapeHtml(subLine)}</div>` : ''}
+            </div>
+            ${c.team ? `<span class="team-code">${escapeHtml(c.team)}</span>` : ''}
+          </div>
+          ${tags.length ? `<div class="tag-row">${tags.join('')}</div>` : ''}
+          <div class="binder-tile-meta">
+            <div><span class="pt-pill">${c.thickness_pt || 35}pt</span> ${escapeHtml(c.material || 'Standard')} · ${escapeHtml(c.protection || 'Inner Sleeve')}</div>
+            ${c.needs_upgrade ? `<div><span class="badge badge-upgrade">⚠ Needs ${escapeHtml(c.target_protection)}</span></div>` : ''}
+            <div>${escapeHtml(c.location || 'Unassigned')} · ${escapeHtml(c.condition)}${c.est_value !== null && c.est_value !== undefined ? ' · ' + formatMoney(c.est_value) : ''}</div>
+          </div>
+          <div class="binder-tile-footer">
+            <div class="qty-cell">
+              <div class="qty-stepper">
+                <button type="button" data-qty-delta="-1" data-id="${c.id}" ${c.qty <= 1 ? 'disabled' : ''} aria-label="Decrease quantity of ${escapeHtml(c.player)}">−</button>
+                <span>${c.qty}</span>
+                <button type="button" data-qty-delta="1" data-id="${c.id}" aria-label="Increase quantity of ${escapeHtml(c.player)}">+</button>
+              </div>
+              ${extras > 0 ? `<span class="badge badge-dupe">+${extras}</span>` : ''}
+            </div>
+            <button type="button" class="btn btn-sm btn-secondary" data-edit-id="${c.id}">Edit</button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
 }
 
 // --- Sortable Table ---
@@ -1920,8 +2181,8 @@ function wireEvents() {
     else loadCards();
   });
 
-  // Table row actions
-  $('#cards-tbody').addEventListener('click', async (e) => {
+  // Table & Binder Grid row actions
+  const handleCardActionClick = async (e) => {
     const deltaBtn = e.target.closest('[data-qty-delta]');
     if (deltaBtn && !deltaBtn.disabled) {
       await incrementCardWithUndo(Number(deltaBtn.dataset.id), Number(deltaBtn.dataset.qtyDelta));
@@ -1929,7 +2190,9 @@ function wireEvents() {
     }
     const editBtn = e.target.closest('[data-edit-id]');
     if (editBtn) openEditDialog(Number(editBtn.dataset.editId));
-  });
+  };
+  $('#cards-tbody').addEventListener('click', handleCardActionClick);
+  $('#cards-grid-view').addEventListener('click', handleCardActionClick);
 
   $('#cards-tbody').addEventListener('change', (e) => {
     const cb = e.target.closest('.row-select');
@@ -2411,6 +2674,11 @@ function wireEvents() {
       $('#filter-q').focus();
     } else if (e.key === 'n' || e.key === 'N') {
       e.preventDefault();
+      if (uiPrefs.intakeCollapsed) {
+        uiPrefs.intakeCollapsed = false;
+        saveUiPrefs();
+        applyUiPrefs();
+      }
       $('#in-number').focus();
       $('#in-number').scrollIntoView({ behavior: 'smooth', block: 'center' });
     }

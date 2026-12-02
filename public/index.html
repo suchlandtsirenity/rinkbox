@@ -3,11 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="text-scale" content="scale">
   <meta name="color-scheme" content="light dark">
   <script>
     try {
       document.querySelector('meta[name="color-scheme"]').content =
         localStorage.getItem('color-scheme') ?? 'light dark';
+      var ui = JSON.parse(localStorage.getItem('rinkbox-ui-prefs') || '{}');
+      var root = document.documentElement;
+      if (ui.theme) root.dataset.theme = ui.theme;
+      if (ui.density) root.dataset.density = ui.density;
+      if (ui.corners) root.dataset.corners = ui.corners;
     } catch {}
   </script>
   <title>RinkBox — Hockey Card Inventory</title>
@@ -59,25 +65,30 @@
           Bulk Paste
         </button>
         <button type="button" class="btn btn-secondary" id="btn-open-tools">
-          Backup &amp; Settings
+          Themes &amp; Backup
         </button>
       </div>
     </div>
   </header>
 
   <main class="app-main">
-    <!-- Rapid Stack Intake -->
-    <section class="intake-card" aria-labelledby="intake-heading">
+    <!-- Rapid Stack Intake (collapsible to maximize browsing space) -->
+    <section class="intake-card" id="intake-section" aria-labelledby="intake-heading">
       <div class="intake-header">
         <div class="intake-title-wrap">
-          <h2 id="intake-heading">Quick Stack Entry</h2>
-          <span class="kbd-hint">Press <kbd>N</kbd> to log · <kbd>/</kbd> to search · Use <code>/</code> or <code>,</code> for multi-player cards</span>
+          <button type="button" class="btn-collapse" id="btn-toggle-intake" aria-expanded="true" aria-controls="intake-body" title="Collapse or expand Quick Stack Entry">
+            <span class="collapse-chevron" aria-hidden="true">▾</span>
+            <h2 id="intake-heading">Quick Stack Entry</h2>
+          </button>
+          <span class="kbd-hint">Press <kbd>N</kbd> to log · <kbd>/</kbd> to search · Use <code>/</code> or <code>,</code> for multi-player</span>
         </div>
         <label class="lock-toggle">
           <input type="checkbox" id="intake-lock-set" checked>
           <span>Keep set, stock &amp; box sticky</span>
         </label>
       </div>
+
+      <div id="intake-body" class="intake-body">
 
       <form id="intake-form" autocomplete="off" novalidate>
         <!-- Sticky context row -->
@@ -226,6 +237,7 @@
 
       <!-- Recent session tape -->
       <div id="recent-tape" class="recent-tape" hidden aria-label="Recently updated cards"></div>
+      </div>
     </section>
 
     <!-- Primary view tabs -->
@@ -313,10 +325,16 @@
         </div>
       </div>
 
-      <!-- Result summary line -->
+      <!-- Result summary line + Layout Switcher -->
       <div class="table-meta-bar">
         <p id="results-summary">0 cards</p>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-edit-visible-lines" hidden>Edit Visible Lines...</button>
+        <div class="meta-bar-right">
+          <div class="layout-switch" role="group" aria-label="Display layout">
+            <button type="button" class="layout-btn is-active" data-layout-mode="table" aria-pressed="true" title="Ledger table view">Table</button>
+            <button type="button" class="layout-btn" data-layout-mode="grid" aria-pressed="false" title="Visual binder card grid">Binder Grid</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-edit-visible-lines" hidden>Edit Visible Lines...</button>
+        </div>
         <div id="table-sort-status" class="sr-only" role="status" aria-live="polite"></div>
       </div>
 
@@ -390,6 +408,9 @@
           <tbody id="cards-tbody"></tbody>
         </table>
       </div>
+
+      <!-- Binder Card Grid View (alternative visual layout) -->
+      <div id="cards-grid-view" class="cards-grid-view" hidden aria-label="Hockey card binder grid"></div>
     </section>
 
     <!-- Sets & Checklists Panel -->
@@ -945,55 +966,98 @@
     </div>
   </dialog>
 
-  <!-- Backup & Settings Dialog -->
-  <dialog id="tools-dialog" class="app-dialog" closedby="any" aria-labelledby="tools-dialog-title">
+  <!-- Themes, Display Options & Backup Dialog -->
+  <dialog id="tools-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="tools-dialog-title">
     <div class="dialog-header">
-      <h2 id="tools-dialog-title">Backup, Import &amp; Settings</h2>
+      <h2 id="tools-dialog-title">Themes, Display Options &amp; Backup</h2>
       <button type="button" class="btn-icon" data-close-dialog="tools-dialog" aria-label="Close dialog">&times;</button>
     </div>
     <div class="dialog-body tools-sections">
       <section class="tools-section">
-        <h3>Appearance</h3>
-        <p class="muted">Follows your OS theme by default, or pin light/dark mode here.</p>
-        <div class="segmented-theme" role="radiogroup" aria-label="Color theme">
-          <label><input type="radio" name="theme-mode" value="system"><span>System</span></label>
-          <label><input type="radio" name="theme-mode" value="light"><span>Light</span></label>
-          <label><input type="radio" name="theme-mode" value="dark"><span>Dark</span></label>
+        <h3>Color Theme Palette</h3>
+        <p class="muted">Every palette automatically adapts to both Light &amp; Dark mode with high contrast.</p>
+        <div id="theme-swatch-grid" class="theme-swatch-grid" role="radiogroup" aria-label="Color theme palette"></div>
+      </section>
+
+      <section class="tools-section">
+        <h3>Mode, Density &amp; Corner Style</h3>
+        <div class="prefs-row">
+          <div class="pref-group">
+            <span class="pref-label">Color Scheme</span>
+            <div class="segmented-theme" role="radiogroup" aria-label="Color scheme">
+              <label><input type="radio" name="theme-mode" value="system"><span>System</span></label>
+              <label><input type="radio" name="theme-mode" value="light"><span>Light</span></label>
+              <label><input type="radio" name="theme-mode" value="dark"><span>Dark</span></label>
+            </div>
+          </div>
+
+          <div class="pref-group">
+            <span class="pref-label">Table Density</span>
+            <div class="segmented-theme" role="radiogroup" aria-label="Table density">
+              <label><input type="radio" name="ui-density" value="compact"><span>Compact</span></label>
+              <label><input type="radio" name="ui-density" value="comfortable"><span>Normal</span></label>
+              <label><input type="radio" name="ui-density" value="spacious"><span>Spacious</span></label>
+            </div>
+          </div>
+
+          <div class="pref-group">
+            <span class="pref-label">Corner Style</span>
+            <div class="segmented-theme" role="radiogroup" aria-label="Corner style">
+              <label><input type="radio" name="ui-corners" value="sharp"><span>Sharp</span></label>
+              <label><input type="radio" name="ui-corners" value="rounded"><span>Rounded</span></label>
+              <label><input type="radio" name="ui-corners" value="soft"><span>Soft</span></label>
+            </div>
+          </div>
         </div>
       </section>
 
       <section class="tools-section">
-        <h3>Export Your Collection</h3>
-        <div class="tools-btn-row">
-          <a href="/api/export/csv" class="btn btn-secondary" download>Export Full CSV</a>
-          <a href="/api/export/csv?dupes=1" class="btn btn-secondary" download>Export Dupes CSV</a>
-          <a href="/api/export/json" class="btn btn-secondary" download>Download JSON Backup</a>
+        <h3>Visible Table Columns &amp; UX Options</h3>
+        <div class="chip-group" role="group" aria-label="Table columns and behavior">
+          <label class="toggle-chip"><input type="checkbox" id="opt-col-stock" checked><span>Show Stock &amp; pt</span></label>
+          <label class="toggle-chip"><input type="checkbox" id="opt-col-prot" checked><span>Show Protection</span></label>
+          <label class="toggle-chip"><input type="checkbox" id="opt-col-box" checked><span>Show Box / Cond.</span></label>
+          <label class="toggle-chip"><input type="checkbox" id="opt-auto-hide-header" checked><span>Auto-hide header on scroll</span></label>
         </div>
       </section>
 
-      <section class="tools-section">
-        <h3>Import CSV or JSON Backup</h3>
-        <p class="muted">Import a spreadsheet or RinkBox JSON backup (JSON backups also restore your defaults &amp; auto-sleeving rules).</p>
-        <div class="tools-btn-row">
-          <input type="file" id="import-file-input" accept=".csv,.json,text/csv,application/json">
-          <button type="button" class="btn btn-primary" id="btn-run-file-import">Import File</button>
+      <details class="tools-details">
+        <summary>Backup, Export, Import &amp; Sample Data</summary>
+        <div class="tools-details-body">
+          <div class="tools-section">
+            <h3>Export Your Collection</h3>
+            <div class="tools-btn-row">
+              <a href="/api/export/csv" class="btn btn-secondary" download>Export Full CSV</a>
+              <a href="/api/export/csv?dupes=1" class="btn btn-secondary" download>Export Dupes CSV</a>
+              <a href="/api/export/json" class="btn btn-secondary" download>Download JSON Backup</a>
+            </div>
+          </div>
+
+          <div class="tools-section">
+            <h3>Import CSV or JSON Backup</h3>
+            <p class="muted">Import a spreadsheet or RinkBox JSON backup (JSON backups also restore your defaults &amp; auto-sleeving rules).</p>
+            <div class="tools-btn-row">
+              <input type="file" id="import-file-input" accept=".csv,.json,text/csv,application/json">
+              <button type="button" class="btn btn-primary" id="btn-run-file-import">Import File</button>
+            </div>
+          </div>
+
+          <div class="tools-section">
+            <h3>Phone / Local Wi-Fi Mode</h3>
+            <p class="muted">Run <code>npm run start:lan</code> to log cards from your phone while sorting boxes on your home Wi-Fi.</p>
+          </div>
+
+          <div class="tools-section">
+            <h3>Sample Data</h3>
+            <p class="muted">Load 29 sample cards (including OPC Normal/Platinum, SP Authentic/Game Used, UD S1/S2/Extended, a Quad Tag, and a Cyan 1/1 Plate).</p>
+            <button type="button" class="btn btn-secondary" id="btn-tools-sample">Load Sample Cards</button>
+          </div>
         </div>
-      </section>
-
-      <section class="tools-section">
-        <h3>Phone / Local Wi-Fi Mode</h3>
-        <p class="muted">Want to log cards from your phone on the floor next to your boxes? Run <code>npm run start:lan</code> to open RinkBox across your home Wi-Fi.</p>
-      </section>
-
-      <section class="tools-section">
-        <h3>Sample Data</h3>
-        <p class="muted">Load 24 realistic sample cards (including a Quad Tag, Cyan 1/1 Printing Plate, Chrome Allure, Acetate, and dupes).</p>
-        <button type="button" class="btn btn-secondary" id="btn-tools-sample">Load 24 Sample Cards</button>
-      </section>
+      </details>
     </div>
     <div class="dialog-footer">
-      <span></span>
-      <button type="button" class="btn btn-secondary" data-close-dialog="tools-dialog">Close</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-ui-prefs">Reset Display Defaults</button>
+      <button type="button" class="btn btn-secondary" data-close-dialog="tools-dialog">Done</button>
     </div>
   </dialog>
 
