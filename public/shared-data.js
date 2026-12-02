@@ -437,6 +437,16 @@ export const PLATE_COLORS = ['Cyan', 'Magenta', 'Yellow', 'Black'];
 
 export const CARD_FORMATS = ['Single', 'Dual', 'Triple', 'Quad', 'Multi', 'Booklet'];
 
+export const FIELD_LIST_META = {
+  card_formats: { label: 'Card Types / Formats', column: 'card_format', defaults: CARD_FORMATS },
+  materials: { label: 'Base Materials', column: 'material', defaults: CARD_MATERIALS.map((m) => m.value) },
+  finishes: { label: 'Surface Finishes', column: 'finish', defaults: CARD_FINISHES },
+  patch_types: { label: 'Patch / Mem Types', column: 'patch_type', defaults: PATCH_TYPES },
+  sig_variations: { label: 'Sig Variations', column: 'sig_variation', defaults: DEFAULT_SIG_VARIATIONS },
+  sleeves: { label: 'Sleeve Types', column: 'sleeve', defaults: SLEEVE_TYPES },
+  holders: { label: 'Case / Holder Types', column: 'holder', defaults: HOLDER_TYPES }
+};
+
 export const DEFAULT_SETTINGS = {
   base_defaults: {
     condition: 'NM-MT',
@@ -476,6 +486,15 @@ export const DEFAULT_SETTINGS = {
   pinned_pcs: [],
   supplies: {},
   sig_variations: [...DEFAULT_SIG_VARIATIONS],
+  field_lists: {
+    card_formats: [...CARD_FORMATS],
+    materials: CARD_MATERIALS.map((m) => m.value),
+    finishes: [...CARD_FINISHES],
+    patch_types: [...PATCH_TYPES],
+    sig_variations: [...DEFAULT_SIG_VARIATIONS],
+    sleeves: [...SLEEVE_TYPES],
+    holders: [...HOLDER_TYPES]
+  },
   set_ranges: {},
   set_stock_memory: {
     'upper deck allure': { material: 'Chrome', thickness_pt: 55 },
@@ -528,7 +547,8 @@ export function parseTeamsList(input) {
 }
 
 export function inferCardFormat(players, explicitFormat = '') {
-  if (explicitFormat && CARD_FORMATS.includes(explicitFormat)) return explicitFormat;
+  const clean = String(explicitFormat || '').trim();
+  if (clean) return clean;
   const count = Array.isArray(players) ? players.length : 1;
   if (count <= 1) return 'Single';
   if (count === 2) return 'Dual';

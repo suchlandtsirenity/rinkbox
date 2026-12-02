@@ -63,6 +63,9 @@
         <button type="button" class="btn btn-secondary" id="btn-open-pt-gauge" title="True-scale on-screen card thickness visualizer">
           pt Gauge
         </button>
+        <button type="button" class="btn btn-secondary" id="btn-open-fields" title="Add, rename, or safely remove custom card types, materials, finishes, sleeves, and cases">
+          Field Values
+        </button>
         <button type="button" class="btn btn-secondary" id="btn-open-rules">
           Defaults &amp; Rules
         </button>
@@ -520,6 +523,30 @@
   <datalist id="dl-sig-variations"></datalist>
   <input type="file" id="quick-photo-file" accept="image/png,image/jpeg,image/webp" hidden>
 
+  <!-- Guarded Field Values Manager Dialog -->
+  <dialog id="fields-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="fields-dialog-title">
+    <div class="dialog-header">
+      <h2 id="fields-dialog-title">Manage Field Values (Integrity Protected)</h2>
+      <button type="button" class="btn-icon" data-close-dialog="fields-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <p class="dialog-help">
+        Add new options to any field list (Card Types, Materials, Finishes, Patch Types, Sig Variations, Sleeves, Cases). Values currently used by any card or rule are <strong>locked from deletion</strong> to prevent orphan data — use <strong>Rename / Merge</strong> to safely migrate cards instead.
+      </p>
+      <div id="fields-cat-tabs" class="subtab-bar" role="tablist" aria-label="Field categories"></div>
+      <form id="fields-add-form" class="field-add-row">
+        <label for="fields-new-input" class="sr-only">New field value</label>
+        <input id="fields-new-input" placeholder="Add new value (e.g. Tallboy, Die-Cut Mini, Button Patch, Screwdown)..." required>
+        <button type="submit" class="btn btn-primary btn-sm">+ Add Value</button>
+      </form>
+      <div id="fields-items-list" class="fields-items-list"></div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">Deleting an unused option never deletes any cards.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="fields-dialog">Done</button>
+    </div>
+  </dialog>
+
   <!-- Compare Same Set Over Years Dialog -->
   <dialog id="compare-dialog" class="app-dialog app-dialog-xl" closedby="any" aria-labelledby="compare-dialog-title">
     <div class="dialog-header">
@@ -874,15 +901,11 @@
           <input id="ed-team" name="team" list="dl-teams">
         </div>
         <div class="field">
-          <label for="ed-format">Card Format</label>
-          <select id="ed-format" name="card_format">
-            <option value="Single">Single</option>
-            <option value="Dual">Dual</option>
-            <option value="Triple">Triple</option>
-            <option value="Quad">Quad</option>
-            <option value="Multi">Multi (5+)</option>
-            <option value="Booklet">Booklet</option>
-          </select>
+          <label for="ed-format">Card Type / Format</label>
+          <div class="input-with-btn">
+            <select id="ed-format" name="card_format"></select>
+            <button type="button" class="btn btn-secondary btn-sm" data-manage-list="card_formats" title="Add or manage Card Types">+</button>
+          </div>
         </div>
         <div class="field">
           <label for="ed-variant">Variant / Parallel</label>

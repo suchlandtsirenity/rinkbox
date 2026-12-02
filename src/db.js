@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_SETTINGS,
+  FIELD_LIST_META,
   evaluateProtectionRules,
   formatProtection,
   getMemberStockDefault,
@@ -399,6 +400,17 @@ export function createCardStore(dbPath) {
     }
     try {
       const parsed = JSON.parse(row.value);
+      const rawFieldLists = parsed.field_lists && typeof parsed.field_lists === 'object' ? parsed.field_lists : {};
+      const field_lists = {};
+      for (const [k, meta] of Object.entries(FIELD_LIST_META)) {
+        if (Array.isArray(rawFieldLists[k])) {
+          field_lists[k] = rawFieldLists[k];
+        } else if (k === 'sig_variations' && Array.isArray(parsed.sig_variations)) {
+          field_lists[k] = [...new Set([...meta.defaults, ...parsed.sig_variations])];
+        } else {
+          field_lists[k] = [...meta.defaults];
+        }
+      }
       return {
         base_defaults: { ...DEFAULT_SETTINGS.base_defaults, ...(parsed.base_defaults || {}) },
         protection_rules: Array.isArray(parsed.protection_rules)
@@ -406,9 +418,8 @@ export function createCardStore(dbPath) {
           : structuredClone(DEFAULT_SETTINGS.protection_rules),
         pinned_pcs: Array.isArray(parsed.pinned_pcs) ? parsed.pinned_pcs : [],
         supplies: parsed.supplies && typeof parsed.supplies === 'object' ? parsed.supplies : {},
-        sig_variations: Array.isArray(parsed.sig_variations)
-          ? [...new Set([...DEFAULT_SETTINGS.sig_variations, ...parsed.sig_variations])]
-          : [...DEFAULT_SETTINGS.sig_variations],
+        sig_variations: field_lists.sig_variations,
+        field_lists,
         set_ranges: parsed.set_ranges && typeof parsed.set_ranges === 'object' ? parsed.set_ranges : {},
         set_stock_memory: {
           ...DEFAULT_SETTINGS.set_stock_memory,
@@ -422,6 +433,17 @@ export function createCardStore(dbPath) {
 
   function updateSettings(patch) {
     const current = getSettings();
+    const nextFieldLists = { ...current.field_lists };
+    if (patch.field_lists && typeof patch.field_lists === 'object') {
+      for (const k of Object.keys(FIELD_LIST_META)) {
+        if (Array.isArray(patch.field_lists[k])) {
+          nextFieldLists[k] = [...new Set(patch.field_lists[k].map(normalizeText).filter(Boolean))];
+        }
+      }
+    }
+    if (Array.isArray(patch.sig_variations)) {
+      nextFieldLists.sig_variations = [...new Set(patch.sig_variations.map(normalizeText).filter(Boolean))];
+    }
     const next = {
       base_defaults: patch.base_defaults
         ? { ...current.base_defaults, ...patch.base_defaults }
@@ -433,9 +455,8 @@ export function createCardStore(dbPath) {
         ? [...new Set(patch.pinned_pcs.map(normalizeText).filter(Boolean))]
         : current.pinned_pcs,
       supplies: patch.supplies && typeof patch.supplies === 'object' ? patch.supplies : current.supplies,
-      sig_variations: Array.isArray(patch.sig_variations)
-        ? [...new Set(patch.sig_variations.map(normalizeText).filter(Boolean))]
-        : current.sig_variations,
+      sig_variations: nextFieldLists.sig_variations,
+      field_lists: nextFieldLists,
       set_ranges:
         patch.set_ranges && typeof patch.set_ranges === 'object'
           ? { ...current.set_ranges, ...patch.set_ranges }
@@ -453,10 +474,223 @@ export function createCardStore(dbPath) {
     const clean = normalizeText(sig);
     if (!clean) return;
     const current = getSettings();
-    if (!current.sig_variations.some((s) => s.toLowerCase() === clean.toLowerCase())) {
-      current.sig_variations.push(clean);
+    const list = current.field_lists.sig_variations || [];
+    if (!list.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+      list.push(clean);
+      current.field_lists.sig_variations = list;
+      current.sig_variations = list;
       setSettingStmt.run('app_settings', JSON.stringify(current));
     }
+  }
+
+  function countFieldValueUsage(listKey, value, settings) {
+    const meta = FIELD_LIST_META[listKey];
+    if (!meta) {
+      throw Object.assign(new Error(`Unknown field list: ${listKey}`), { status: 400 });
+    }
+    const needle = normalizeKeyPart(value);
+    const col = meta.column;
+    let cardCount = db
+      .prepare(`SELECT COUNT(*) AS c FROM cards WHERE lower(${col}) = ?`)
+      .get(needle).c;
+
+    if (listKey === 'sleeves' || listKey === 'holders') {
+      const targetCount = db
+        .prepare('SELECT COUNT(*) AS c FROM cards WHERE lower(target_protection) = ?')
+        .get(needle).c;
+      cardCount += targetCount;
+    }
+
+    let ruleRefs = 0;
+    const base = settings.base_defaults || {};
+    if (listKey === 'materials' && normalizeKeyPart(base.material) === needle) ruleRefs++;
+    if (listKey === 'sleeves' && normalizeKeyPart(base.sleeve) === needle) ruleRefs++;
+    if (listKey === 'holders' && normalizeKeyPart(base.holder) === needle) ruleRefs++;
+
+    for (const r of settings.protection_rules || []) {
+      if (listKey === 'materials' && normalizeKeyPart(r.match?.material) === needle) ruleRefs++;
+      if (listKey === 'sleeves' && normalizeKeyPart(r.sleeve) === needle) ruleRefs++;
+      if (listKey === 'holders' && normalizeKeyPart(r.holder) === needle) ruleRefs++;
+    }
+
+    return { usage_count: cardCount, rule_refs: ruleRefs };
+  }
+
+  function getFieldListsWithUsage() {
+    const settings = getSettings();
+    const result = {};
+    for (const [listKey, meta] of Object.entries(FIELD_LIST_META)) {
+      const configured = settings.field_lists[listKey] || [...meta.defaults];
+      // Also surface any values already present on cards so nothing is ever hidden/orphaned
+      const inDb = db
+        .prepare(`SELECT DISTINCT ${meta.column} AS val FROM cards WHERE ${meta.column} != ''`)
+        .all()
+        .map((r) => r.val);
+      const merged = [...configured];
+      for (const v of inDb) {
+        if (!merged.some((x) => normalizeKeyPart(x) === normalizeKeyPart(v))) {
+          merged.push(v);
+        }
+      }
+
+      const requiredMinOne = ['card_formats', 'materials', 'sleeves', 'holders'].includes(listKey);
+      result[listKey] = {
+        key: listKey,
+        label: meta.label,
+        column: meta.column,
+        items: merged.map((val) => {
+          const { usage_count, rule_refs } = countFieldValueUsage(listKey, val, settings);
+          const isLastRequired = requiredMinOne && merged.length <= 1;
+          return {
+            value: val,
+            usage_count,
+            rule_refs,
+            can_delete: usage_count === 0 && rule_refs === 0 && !isLastRequired
+          };
+        })
+      };
+    }
+    return result;
+  }
+
+  function addFieldListValue(listKey, rawValue) {
+    const meta = FIELD_LIST_META[listKey];
+    if (!meta) throw Object.assign(new Error(`Unknown field list: ${listKey}`), { status: 400 });
+    const clean = normalizeText(rawValue);
+    if (!clean) throw Object.assign(new Error('Value cannot be empty.'), { status: 400 });
+
+    const settings = getSettings();
+    const list = [...(settings.field_lists[listKey] || meta.defaults)];
+    if (list.some((x) => normalizeKeyPart(x) === normalizeKeyPart(clean))) {
+      throw Object.assign(new Error(`"${clean}" already exists in ${meta.label}.`), { status: 409 });
+    }
+    list.push(clean);
+    updateSettings({ field_lists: { ...settings.field_lists, [listKey]: list } });
+    return { value: clean, lists: getFieldListsWithUsage() };
+  }
+
+  function deleteFieldListValue(listKey, rawValue) {
+    const meta = FIELD_LIST_META[listKey];
+    if (!meta) throw Object.assign(new Error(`Unknown field list: ${listKey}`), { status: 400 });
+    const clean = normalizeText(rawValue);
+    if (!clean) throw Object.assign(new Error('Value is required.'), { status: 400 });
+
+    const settings = getSettings();
+    const { usage_count, rule_refs } = countFieldValueUsage(listKey, clean, settings);
+    if (usage_count > 0) {
+      throw Object.assign(
+        new Error(
+          `Cannot delete "${clean}": ${usage_count} card${usage_count === 1 ? '' : 's'} currently use it. Reassign or rename it first to prevent orphan data.`
+        ),
+        { status: 409 }
+      );
+    }
+    if (rule_refs > 0) {
+      throw Object.assign(
+        new Error(
+          `Cannot delete "${clean}": it is referenced by your Base Defaults or Auto-Protection Rules. Update those rules first.`
+        ),
+        { status: 409 }
+      );
+    }
+
+    const list = [...(settings.field_lists[listKey] || meta.defaults)];
+    const requiredMinOne = ['card_formats', 'materials', 'sleeves', 'holders'].includes(listKey);
+    const nextList = list.filter((x) => normalizeKeyPart(x) !== normalizeKeyPart(clean));
+    if (requiredMinOne && nextList.length < 1) {
+      throw Object.assign(new Error(`${meta.label} must keep at least one option.`), { status: 409 });
+    }
+    updateSettings({ field_lists: { ...settings.field_lists, [listKey]: nextList } });
+    return { deleted: clean, lists: getFieldListsWithUsage() };
+  }
+
+  function renameFieldListValue(listKey, rawOld, rawNew) {
+    const meta = FIELD_LIST_META[listKey];
+    if (!meta) throw Object.assign(new Error(`Unknown field list: ${listKey}`), { status: 400 });
+    const oldVal = normalizeText(rawOld);
+    const newVal = normalizeText(rawNew);
+    if (!oldVal || !newVal) {
+      throw Object.assign(new Error('Both old and new values are required.'), { status: 400 });
+    }
+    if (oldVal === newVal) {
+      return { renamed: 0, lists: getFieldListsWithUsage() };
+    }
+
+    const settings = getSettings();
+    const col = meta.column;
+    const now = new Date().toISOString();
+    let updatedCards = 0;
+
+    db.exec('BEGIN');
+    try {
+      const info = db
+        .prepare(`UPDATE cards SET ${col} = ?, updated_at = ? WHERE lower(${col}) = ?`)
+        .run(newVal, now, normalizeKeyPart(oldVal));
+      updatedCards = info.changes;
+
+      if (listKey === 'sleeves' || listKey === 'holders') {
+        db.prepare('UPDATE cards SET target_protection = ?, updated_at = ? WHERE lower(target_protection) = ?')
+          .run(newVal, now, normalizeKeyPart(oldVal));
+        const affected = db
+          .prepare(`SELECT id, sleeve, holder FROM cards WHERE lower(${col}) = ?`)
+          .all(normalizeKeyPart(newVal));
+        const syncProt = db.prepare('UPDATE cards SET protection = ? WHERE id = ?');
+        for (const r of affected) {
+          syncProt.run(formatProtection(r.sleeve, r.holder), r.id);
+        }
+      }
+
+      // Update list & any matching base_defaults / protection_rules
+      const list = [...(settings.field_lists[listKey] || meta.defaults)];
+      const nextList = [];
+      for (const item of list) {
+        const replaced = normalizeKeyPart(item) === normalizeKeyPart(oldVal) ? newVal : item;
+        if (!nextList.some((x) => normalizeKeyPart(x) === normalizeKeyPart(replaced))) {
+          nextList.push(replaced);
+        }
+      }
+      if (!nextList.some((x) => normalizeKeyPart(x) === normalizeKeyPart(newVal))) {
+        nextList.push(newVal);
+      }
+
+      const nextBase = { ...settings.base_defaults };
+      if (listKey === 'materials' && normalizeKeyPart(nextBase.material) === normalizeKeyPart(oldVal)) {
+        nextBase.material = newVal;
+      }
+      if (listKey === 'sleeves' && normalizeKeyPart(nextBase.sleeve) === normalizeKeyPart(oldVal)) {
+        nextBase.sleeve = newVal;
+      }
+      if (listKey === 'holders' && normalizeKeyPart(nextBase.holder) === normalizeKeyPart(oldVal)) {
+        nextBase.holder = newVal;
+      }
+
+      const nextRules = (settings.protection_rules || []).map((r) => {
+        const copy = structuredClone(r);
+        if (listKey === 'materials' && normalizeKeyPart(copy.match?.material) === normalizeKeyPart(oldVal)) {
+          copy.match.material = newVal;
+        }
+        if (listKey === 'sleeves' && normalizeKeyPart(copy.sleeve) === normalizeKeyPart(oldVal)) {
+          copy.sleeve = newVal;
+        }
+        if (listKey === 'holders' && normalizeKeyPart(copy.holder) === normalizeKeyPart(oldVal)) {
+          copy.holder = newVal;
+        }
+        return copy;
+      });
+
+      updateSettings({
+        base_defaults: nextBase,
+        protection_rules: nextRules,
+        field_lists: { ...settings.field_lists, [listKey]: nextList }
+      });
+
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return { renamed: updatedCards, from: oldVal, to: newVal, lists: getFieldListsWithUsage() };
   }
 
   function rememberSetStock(setName, material, thicknessPt) {
@@ -1588,6 +1822,10 @@ export function createCardStore(dbPath) {
     db,
     getSettings,
     updateSettings,
+    getFieldListsWithUsage,
+    addFieldListValue,
+    deleteFieldListValue,
+    renameFieldListValue,
     getCard,
     addOrIncrementCard,
     updateCard,

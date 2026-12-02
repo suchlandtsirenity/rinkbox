@@ -133,6 +133,33 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
         }
       }
 
+      if (pathname === '/api/field-lists' && method === 'GET') {
+        return sendJson(res, 200, { lists: store.getFieldListsWithUsage() });
+      }
+
+      const listRenameMatch = pathname.match(/^\/api\/field-lists\/([a-z_]+)\/rename$/);
+      if (listRenameMatch && method === 'POST') {
+        const body = await readJson(req);
+        const result = store.renameFieldListValue(listRenameMatch[1], body.oldValue, body.newValue);
+        return sendJson(res, 200, result);
+      }
+
+      const listMatch = pathname.match(/^\/api\/field-lists\/([a-z_]+)$/);
+      if (listMatch) {
+        const listKey = listMatch[1];
+        if (method === 'POST') {
+          const body = await readJson(req);
+          const result = store.addFieldListValue(listKey, body.value);
+          return sendJson(res, 201, result);
+        }
+        if (method === 'DELETE') {
+          const body = await readJson(req);
+          const val = body.value || searchParams.get('value') || '';
+          const result = store.deleteFieldListValue(listKey, val);
+          return sendJson(res, 200, result);
+        }
+      }
+
       if (pathname === '/api/sets' && method === 'GET') {
         return sendJson(res, 200, store.getSetsOverview());
       }

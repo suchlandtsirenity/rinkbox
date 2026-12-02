@@ -504,6 +504,84 @@ test('finish, patch types, extensible sig variations, vibes (fav/sentimental/bla
   }
 });
 
+test('guarded field lists allow adding values, block deleting in-use or rule-referenced values (409), and rename atomically', async () => {
+  const { server, store } = createAppServer({ dbPath: ':memory:' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Add a new custom card type "Tallboy"
+    const addRes = await fetch(`${base}/api/field-lists/card_formats`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: 'Tallboy' })
+    });
+    assert.equal(addRes.status, 201);
+
+    // 2. Duplicate (case-insensitive) is rejected with 409
+    const dupRes = await fetch(`${base}/api/field-lists/card_formats`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: 'tallboy' })
+    });
+    assert.equal(dupRes.status, 409);
+
+    // 3. Create a card using "Tallboy"
+    const card = store.addOrIncrementCard({
+      season: '1964-65',
+      set_name: 'Topps',
+      card_number: '1',
+      player: 'Gordie Howe',
+      team: 'DET',
+      card_format: 'Tallboy'
+    }).card;
+    assert.equal(card.card_format, 'Tallboy');
+
+    // 4. Attempting to delete "Tallboy" while in use is BLOCKED (409) and card is untouched
+    const blockedRes = await fetch(`${base}/api/field-lists/card_formats`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: 'Tallboy' })
+    });
+    assert.equal(blockedRes.status, 409);
+    const blockedBody = await blockedRes.json();
+    assert.match(blockedBody.error, /1 card/);
+    assert.equal(store.getCard(card.id).card_format, 'Tallboy');
+
+    // 5. Rule-referenced value ("Chrome" in default Chrome -> Outer Sleeve rule) is also blocked (409)
+    const ruleBlockedRes = await fetch(`${base}/api/field-lists/materials`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: 'Chrome' })
+    });
+    assert.equal(ruleBlockedRes.status, 409);
+
+    // 6. Rename "Tallboy" -> "Oversized Tallboy" migrates card atomically (no orphans)
+    const renRes = await fetch(`${base}/api/field-lists/card_formats/rename`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ oldValue: 'Tallboy', newValue: 'Oversized Tallboy' })
+    });
+    assert.equal(renRes.status, 200);
+    const renBody = await renRes.json();
+    assert.equal(renBody.renamed, 1);
+    assert.equal(store.getCard(card.id).card_format, 'Oversized Tallboy');
+
+    // 7. Reassign card to "Single" -> now "Oversized Tallboy" has 0 cards and can be safely deleted
+    store.updateCard(card.id, { card_format: 'Single' });
+    const delOkRes = await fetch(`${base}/api/field-lists/card_formats`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: 'Oversized Tallboy' })
+    });
+    assert.equal(delOkRes.status, 200);
+    assert.ok(store.getCard(card.id)); // Card still exists!
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('HTTP server v2 endpoints (settings, split, bulk-lines, pc, supplies, photo upload)', async () => {
   const tmpPhotos = fs.mkdtempSync(path.join(os.tmpdir(), 'rinkbox-photos-'));
   const { server } = createAppServer({ dbPath: ':memory:', photosDir: tmpPhotos });

@@ -2546,6 +2546,48 @@ th[aria-sort="descending"] .sort-icon::before { content: "↓"; opacity: 1; colo
   gap: 0.6rem;
 }
 
+/* Field Values Manager */
+.field-add-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.field-add-row input { flex: 1; }
+
+.fields-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-block-size: 48vh;
+  overflow: auto;
+}
+
+.field-value-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding: 0.48rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 0.85rem;
+}
+
+.field-value-left {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.field-value-actions {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
 /* Direct Color Customizer */
 .color-customizer {
   margin-block-start: 0.45rem;

@@ -12,6 +12,7 @@ import {
   HOLDER_TYPES,
   PROTECTION_TYPES,
   DEFAULT_SETTINGS,
+  FIELD_LIST_META,
   evaluateProtectionRules,
   findProductFamily,
   formatProtection,
@@ -49,6 +50,8 @@ const state = {
   flippedCardIds: new Set(),
   compareSide: 'front',
   quickPhotoTarget: null,
+  fieldListsData: null,
+  activeFieldListKey: 'card_formats',
   activePcPlayer: '',
   bulkEditCards: [],
   ptTargetSelectId: 'in-pt',
@@ -556,6 +559,77 @@ function listOptionsHtml(list, firstOpt) {
   return opts.join('');
 }
 
+function getFieldList(key) {
+  return state.settings?.field_lists?.[key] || FIELD_LIST_META[key]?.defaults || [];
+}
+
+function setSelectPreservingValue(sel, html) {
+  const el = $(sel);
+  if (!el) return;
+  const prev = el.value;
+  el.innerHTML = html;
+  if ([...el.options].some((o) => o.value === prev)) {
+    el.value = prev;
+  }
+}
+
+function syncManagedFieldInputs() {
+  const materials = getFieldList('materials');
+  const finishes = getFieldList('finishes');
+  const cardFormats = getFieldList('card_formats');
+  const patchTypes = getFieldList('patch_types');
+  const sigVars = getFieldList('sig_variations');
+  const sleeves = getFieldList('sleeves');
+  const holders = getFieldList('holders');
+  const targetChoices = [...new Set([...holders.filter((h) => h !== 'None'), ...sleeves.filter((s) => s !== 'None')])];
+
+  const matLabel = (val) => CARD_MATERIALS.find((m) => m.value === val)?.label || val;
+  const matHtml = (firstOpt) =>
+    (firstOpt ? `<option value="${firstOpt.value}">${escapeHtml(firstOpt.label)}</option>` : '') +
+    materials.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(matLabel(v))}</option>`).join('');
+
+  setSelectPreservingValue('#in-material', matHtml({ value: '', label: 'Auto (Set / Base default)' }));
+  setSelectPreservingValue('#ed-material', matHtml(null));
+  setSelectPreservingValue('#cfg-def-material', matHtml(null));
+  setSelectPreservingValue('#rl-material', matHtml({ value: '', label: 'Any stock' }));
+  setSelectPreservingValue('#be-material', matHtml({ value: '', label: '(no change)' }));
+
+  setSelectPreservingValue('#in-finish', listOptionsHtml(finishes, { value: '', label: 'None / Default' }));
+  setSelectPreservingValue('#ed-finish', listOptionsHtml(finishes, { value: '', label: 'None / Default' }));
+  setSelectPreservingValue(
+    '#be-finish',
+    '<option value="__unchanged__">(no change)</option><option value="">Clear finish</option>' +
+      finishes.map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('')
+  );
+
+  setSelectPreservingValue('#ed-format', listOptionsHtml(cardFormats, null));
+
+  setSelectPreservingValue('#in-sleeve', listOptionsHtml(sleeves, { value: 'Auto', label: 'Auto (By rules)' }));
+  setSelectPreservingValue('#in-holder', listOptionsHtml(holders, { value: 'Auto', label: 'Auto (By rules)' }));
+  setSelectPreservingValue('#in-target-protection', listOptionsHtml(targetChoices, { value: '', label: 'None (Already good)' }));
+
+  setSelectPreservingValue('#ed-sleeve', listOptionsHtml(sleeves, null));
+  setSelectPreservingValue('#ed-holder', listOptionsHtml(holders, null));
+  setSelectPreservingValue('#ed-target-protection', listOptionsHtml(targetChoices, { value: '', label: 'None (Already good)' }));
+
+  setSelectPreservingValue('#cfg-def-sleeve', listOptionsHtml(sleeves, null));
+  setSelectPreservingValue('#cfg-def-holder', listOptionsHtml(holders, null));
+
+  setSelectPreservingValue('#rl-sleeve', listOptionsHtml(sleeves, { value: '', label: '(leave to other rules)' }));
+  setSelectPreservingValue('#rl-holder', listOptionsHtml(holders, { value: '', label: '(leave to other rules)' }));
+
+  setSelectPreservingValue('#be-sleeve', listOptionsHtml(sleeves, { value: '', label: '(no change)' }));
+  setSelectPreservingValue('#be-holder', listOptionsHtml(holders, { value: '', label: '(no change)' }));
+  setSelectPreservingValue(
+    '#be-target-protection',
+    '<option value="__unchanged__">(no change)</option><option value="">Clear upgrade flag</option>' +
+      targetChoices.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('')
+  );
+
+  $('#dl-patch-types').innerHTML = patchTypes.map((p) => `<option value="${escapeHtml(p)}"></option>`).join('');
+  $('#dl-sig-variations').innerHTML = sigVars.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
+}
+
 function initStaticInputs() {
   const seasons = generateSeasons(1951, 2026);
   $('#dl-seasons').innerHTML = seasons.map((s) => `<option value="${s}"></option>`).join('');
@@ -564,46 +638,13 @@ function initStaticInputs() {
   ).join('');
   $('#dl-variants').innerHTML = COMMON_VARIANTS.map((v) => `<option value="${escapeHtml(v)}"></option>`).join('');
   $('#dl-sets').innerHTML = POPULAR_SETS.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
-  $('#dl-patch-types').innerHTML = PATCH_TYPES.map((p) => `<option value="${escapeHtml(p)}"></option>`).join('');
-  $('#dl-sig-variations').innerHTML = DEFAULT_SIG_VARIATIONS.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
-
-  $('#in-material').innerHTML = materialOptionsHtml({ value: '', label: 'Auto (Set / Base default)' });
-  $('#ed-material').innerHTML = materialOptionsHtml(null);
-  $('#cfg-def-material').innerHTML = materialOptionsHtml(null);
-  $('#rl-material').innerHTML = materialOptionsHtml({ value: '', label: 'Any stock' });
-  $('#be-material').innerHTML = materialOptionsHtml({ value: '', label: '(no change)' });
-
-  $('#in-finish').innerHTML = listOptionsHtml(CARD_FINISHES, { value: '', label: 'None / Default' });
-  $('#ed-finish').innerHTML = listOptionsHtml(CARD_FINISHES, { value: '', label: 'None / Default' });
-  $('#be-finish').innerHTML =
-    '<option value="__unchanged__">(no change)</option><option value="">Clear finish</option>' +
-    CARD_FINISHES.map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('');
 
   $('#in-pt').innerHTML = ptOptionsHtml({ value: '', label: 'Auto (Set / Base default)' });
   $('#ed-pt').innerHTML = ptOptionsHtml(null);
   $('#cfg-def-pt').innerHTML = ptOptionsHtml(null);
   $('#be-pt').innerHTML = ptOptionsHtml({ value: '', label: '(no change)' });
 
-  $('#in-sleeve').innerHTML = listOptionsHtml(SLEEVE_TYPES, { value: 'Auto', label: 'Auto (By rules)' });
-  $('#in-holder').innerHTML = listOptionsHtml(HOLDER_TYPES, { value: 'Auto', label: 'Auto (By rules)' });
-  $('#in-target-protection').innerHTML = listOptionsHtml(PROTECTION_TYPES, { value: '', label: 'None (Already good)' });
-
-  $('#ed-sleeve').innerHTML = listOptionsHtml(SLEEVE_TYPES, null);
-  $('#ed-holder').innerHTML = listOptionsHtml(HOLDER_TYPES, null);
-  $('#ed-target-protection').innerHTML = listOptionsHtml(PROTECTION_TYPES, { value: '', label: 'None (Already good)' });
-
-  $('#cfg-def-sleeve').innerHTML = listOptionsHtml(SLEEVE_TYPES, null);
-  $('#cfg-def-holder').innerHTML = listOptionsHtml(HOLDER_TYPES, null);
-
-  $('#rl-sleeve').innerHTML = listOptionsHtml(SLEEVE_TYPES, { value: '', label: '(leave to other rules)' });
-  $('#rl-holder').innerHTML = listOptionsHtml(HOLDER_TYPES, { value: '', label: '(leave to other rules)' });
-
-  $('#be-sleeve').innerHTML = listOptionsHtml(SLEEVE_TYPES, { value: '', label: '(no change)' });
-  $('#be-holder').innerHTML = listOptionsHtml(HOLDER_TYPES, { value: '', label: '(no change)' });
-  $('#be-target-protection').innerHTML =
-    '<option value="__unchanged__">(no change)</option>' +
-    '<option value="">Clear upgrade flag</option>' +
-    PROTECTION_TYPES.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+  syncManagedFieldInputs();
 }
 
 function updateDynamicFacets(facets) {
@@ -905,6 +946,7 @@ function renderSummary(summary) {
   $('#dupes-extras-value').textContent = formatMoney(s.extras_value);
 
   updateDynamicFacets(summary.facets);
+  syncManagedFieldInputs();
   renderRecentTape(summary.recent);
   updateIntakeLiveHints();
 }
@@ -1460,13 +1502,14 @@ function setBulkEditMode(mode) {
 
 function renderBulkLinesTable(cards) {
   const tbody = $('#bulk-lines-tbody');
-  const matOpts = CARD_MATERIALS.map((m) => `<option value="${escapeHtml(m.value)}">${escapeHtml(m.value)}</option>`).join('');
+  const matOpts = getFieldList('materials').map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
   const ptOpts = PT_SIZES.map((p) => `<option value="${p.pt}">${p.label}</option>`).join('');
-  const sleeveOpts = SLEEVE_TYPES.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
-  const holderOpts = HOLDER_TYPES.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+  const sleeveOpts = getFieldList('sleeves').map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+  const holderOpts = getFieldList('holders').map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+  const targetChoices = [...new Set([...getFieldList('holders').filter((h) => h !== 'None'), ...getFieldList('sleeves').filter((s) => s !== 'None')])];
   const targetOpts =
     '<option value="">—</option>' +
-    PROTECTION_TYPES.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+    targetChoices.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
 
   tbody.innerHTML = cards
     .map(
@@ -1679,6 +1722,64 @@ function renderReleaseChecklistHtml(s, showGaps, isNested) {
       <div class="${isGalleryMode ? 'set-gallery-grid' : 'checklist-tiles'}">${itemsHtml.join('')}</div>
     </div>
   `;
+}
+
+// --- Guarded Field Values Manager Dialog ---
+async function openFieldsDialog(initialKey = 'card_formats') {
+  state.activeFieldListKey = FIELD_LIST_META[initialKey] ? initialKey : 'card_formats';
+  const { lists } = await api('/api/field-lists');
+  state.fieldListsData = lists;
+  renderFieldsDialog();
+  $('#fields-dialog').showModal();
+  $('#fields-new-input').focus();
+}
+
+function renderFieldsDialog() {
+  const lists = state.fieldListsData;
+  if (!lists) return;
+
+  $('#fields-cat-tabs').innerHTML = Object.values(lists)
+    .map(
+      (cat) => `
+      <button type="button" role="tab" class="subtab-btn${cat.key === state.activeFieldListKey ? ' is-active' : ''}"
+        aria-selected="${cat.key === state.activeFieldListKey}" data-field-cat="${cat.key}">
+        ${escapeHtml(cat.label)}
+      </button>
+    `
+    )
+    .join('');
+
+  const active = lists[state.activeFieldListKey];
+  if (!active) return;
+
+  $('#fields-items-list').innerHTML = active.items
+    .map((item) => {
+      const lockedReason =
+        item.usage_count > 0
+          ? `Used by ${item.usage_count} card${item.usage_count === 1 ? '' : 's'} — reassign or rename first`
+          : item.rule_refs > 0
+            ? `Referenced by ${item.rule_refs} default/rule — update Defaults & Rules first`
+            : 'At least one option is required';
+      return `
+        <div class="field-value-row">
+          <div class="field-value-left">
+            <strong>${escapeHtml(item.value)}</strong>
+            <span class="badge ${item.usage_count > 0 ? 'badge-pc' : 'badge-neutral'}">${item.usage_count} card${item.usage_count === 1 ? '' : 's'}</span>
+            ${item.rule_refs > 0 ? `<span class="badge badge-trade">${item.rule_refs} rule${item.rule_refs === 1 ? '' : 's'}</span>` : ''}
+            ${!item.can_delete ? `<span class="badge badge-dupe" title="${escapeHtml(lockedReason)}">Protected</span>` : ''}
+          </div>
+          <div class="field-value-actions">
+            ${item.usage_count > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-field-view="${escapeHtml(item.value)}">View Cards</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-field-rename="${escapeHtml(item.value)}">Rename / Merge</button>
+            <button type="button" class="btn btn-danger btn-sm" data-field-delete="${escapeHtml(item.value)}"
+              ${item.can_delete ? '' : `disabled title="${escapeHtml(lockedReason)}"`}>
+              Delete
+            </button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
 }
 
 // --- Compare Same Set Over Years ---
@@ -2488,6 +2589,88 @@ function wireEvents() {
     showToast(`Selected ${pick.dataset.pickPt}pt.`);
   });
 
+  // Guarded Field Values Manager wiring
+  $('#btn-open-fields').addEventListener('click', () => openFieldsDialog('card_formats'));
+  document.addEventListener('click', (e) => {
+    const manageBtn = e.target.closest('[data-manage-list]');
+    if (manageBtn) openFieldsDialog(manageBtn.dataset.manageList);
+  });
+
+  $('#fields-cat-tabs').addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-field-cat]');
+    if (!tab) return;
+    state.activeFieldListKey = tab.dataset.fieldCat;
+    renderFieldsDialog();
+  });
+
+  $('#fields-add-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const val = $('#fields-new-input').value.trim();
+    if (!val) return;
+    try {
+      const { lists } = await api(`/api/field-lists/${state.activeFieldListKey}`, {
+        method: 'POST',
+        body: { value: val }
+      });
+      state.fieldListsData = lists;
+      $('#fields-new-input').value = '';
+      renderFieldsDialog();
+      await refreshAll();
+      showToast(`Added "${val}".`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  $('#fields-items-list').addEventListener('click', async (e) => {
+    const viewBtn = e.target.closest('[data-field-view]');
+    if (viewBtn) {
+      const val = viewBtn.dataset.fieldView;
+      $('#fields-dialog').close();
+      state.q = val;
+      $('#filter-q').value = val;
+      switchTab('inventory');
+      return;
+    }
+
+    const renBtn = e.target.closest('[data-field-rename]');
+    if (renBtn) {
+      const oldValue = renBtn.dataset.fieldRename;
+      const newValue = prompt(`Rename or merge "${oldValue}" across all cards & rules to:`, oldValue);
+      if (!newValue || !newValue.trim() || newValue.trim() === oldValue) return;
+      try {
+        const res = await api(`/api/field-lists/${state.activeFieldListKey}/rename`, {
+          method: 'POST',
+          body: { oldValue, newValue: newValue.trim() }
+        });
+        state.fieldListsData = res.lists;
+        renderFieldsDialog();
+        await refreshAll();
+        showToast(`Renamed "${oldValue}" → "${newValue.trim()}" (${res.renamed} card${res.renamed === 1 ? '' : 's'} migrated).`);
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-field-delete]');
+    if (delBtn && !delBtn.disabled) {
+      const value = delBtn.dataset.fieldDelete;
+      try {
+        const { lists } = await api(`/api/field-lists/${state.activeFieldListKey}`, {
+          method: 'DELETE',
+          body: { value }
+        });
+        state.fieldListsData = lists;
+        renderFieldsDialog();
+        await refreshAll();
+        showToast(`Removed unused option "${value}".`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+  });
+
   // Defaults & Rules Dialog
   $('#btn-open-rules').addEventListener('click', openRulesDialog);
   $('#btn-save-rules').addEventListener('click', saveRulesFromDialog);
@@ -3137,9 +3320,9 @@ function wireEvents() {
     const id = Number(btn.dataset.markUpgraded);
     const newProt = btn.dataset.newProt;
     // Preserve existing sleeve when upgrading to a Case/Holder (e.g. Outer Sleeve -> Outer Sleeve + Mag-Touch)!
-    const patch = HOLDER_TYPES.includes(newProt)
+    const patch = getFieldList('holders').includes(newProt)
       ? { holder: newProt, target_protection: '' }
-      : SLEEVE_TYPES.includes(newProt)
+      : getFieldList('sleeves').includes(newProt)
         ? { sleeve: newProt, target_protection: '' }
         : { protection: newProt, target_protection: '' };
     await api(`/api/cards/${id}`, { method: 'PATCH', body: patch });
