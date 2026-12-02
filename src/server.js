@@ -218,7 +218,7 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
 
       if (pathname === '/api/cards' && method === 'POST') {
         const body = await readJson(req);
-        const mergeIfExists = body.mergeIfExists !== false;
+        const mergeIfExists = body.mergeIfExists !== false && !body.forceSeparate;
         const result = store.addOrIncrementCard(body, { mergeIfExists });
         return sendJson(res, result.action === 'created' ? 201 : 200, result);
       }

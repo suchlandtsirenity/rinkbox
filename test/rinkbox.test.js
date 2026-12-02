@@ -6,6 +6,12 @@ import path from 'node:path';
 import { createCardStore } from '../src/db.js';
 import { parseQuickLines, cardsToCsv, parseCsv } from '../src/parser.js';
 import { createAppServer } from '../src/server.js';
+import {
+  isTokenForgeJson,
+  parseTokenForgeJson,
+  parseTokenForgeCss,
+  exportToTokenForgeJson
+} from '../public/tokenforge-bridge.js';
 
 test('auto-merges identical cards as dupes and keeps variants & plates separate', () => {
   const store = createCardStore(':memory:');
@@ -647,4 +653,159 @@ test('HTTP server v2 endpoints (settings, split, bulk-lines, pc, supplies, photo
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpPhotos, { recursive: true, force: true });
   }
+});
+
+test('Not a Dupe workflow keeps distinct cards separate with reason and survives CSV roundtrip', async () => {
+  const { server, store } = createAppServer({ dbPath: ':memory:' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Add initial card
+    const r1 = await fetch(`${base}/api/cards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        season: '2023-24',
+        set_name: 'SP Authentic',
+        card_number: '148',
+        player: 'Connor Zary',
+        team: 'CGY',
+        variant: 'Future Watch Patch Auto',
+        is_auto: 1,
+        is_mem: 1,
+        patch_type: '2-Color Patch',
+        qty: 1
+      })
+    });
+    assert.equal(r1.status, 201);
+    const c1 = (await r1.json()).card;
+
+    // 2. Add identical-key card marked Not a Dupe (forceSeparate: true)
+    const r2 = await fetch(`${base}/api/cards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        season: '2023-24',
+        set_name: 'SP Authentic',
+        card_number: '148',
+        player: 'Connor Zary',
+        team: 'CGY',
+        variant: 'Future Watch Patch Auto',
+        is_auto: 1,
+        is_mem: 1,
+        patch_type: '3-Color Patch',
+        qty: 1,
+        forceSeparate: true,
+        distinct_reason: '3-Color Patch vs 2-Color'
+      })
+    });
+    assert.equal(r2.status, 201);
+    const d2 = await r2.json();
+    assert.equal(d2.action, 'created');
+    assert.notEqual(d2.card.id, c1.id);
+    assert.equal(d2.card.distinct_reason, '3-Color Patch vs 2-Color');
+    assert.ok(d2.card.split_group.startsWith('distinct-'));
+
+    // 3. Original card was NOT incremented
+    const list = store.listCards({ q: 'Connor Zary' });
+    assert.equal(list.total, 2);
+    assert.equal(store.getCard(c1.id).qty, 1);
+    assert.equal(store.getCard(d2.card.id).qty, 1);
+
+    // 4. Subsequent normal dupe add merges into c1 (the base non-split row), not d2
+    const r3 = await fetch(`${base}/api/cards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        season: '2023-24',
+        set_name: 'SP Authentic',
+        card_number: '148',
+        player: 'Connor Zary',
+        team: 'CGY',
+        variant: 'Future Watch Patch Auto',
+        qty: 1
+      })
+    });
+    const d3 = await r3.json();
+    assert.equal(d3.action, 'incremented');
+    assert.equal(d3.card.id, c1.id);
+    assert.equal(d3.card.qty, 2);
+    assert.equal(store.getCard(d2.card.id).qty, 1);
+
+    // 5. CSV roundtrip preserves distinct_reason
+    const csv = cardsToCsv(store.exportAll());
+    const parsed = parseCsv(csv);
+    const distinctRow = parsed.find((x) => x.distinct_reason);
+    assert.ok(distinctRow);
+    assert.equal(distinctRow.distinct_reason, '3-Color Patch vs 2-Color');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Token Forge bridge supports bidirectional JSON & CSS import/export with style inference', () => {
+  // 1. Export from RinkBox to Token Forge JSON
+  const exported = exportToTokenForgeJson({
+    colors: {
+      '--bg': '#1a1412',
+      '--surface': '#261d19',
+      '--surface-subtle': '#30241f',
+      '--text': '#f9f4f0',
+      '--text-muted': '#b8a99f',
+      '--border-strong': '#5b463d',
+      '--accent': '#e11d48',
+      '--accent-text': '#ffffff',
+      '--accent-soft': '#3a1a22',
+      '--dupe-border': '#f59e0b',
+      '--danger': '#f87171',
+      '--pc-text': '#4ade80'
+    },
+    styleSystem: 'brutalist',
+    colorMode: 'dark',
+    radiusCard: '2px',
+    radiusBtn: '2px',
+    shadowCard: '4px 4px 0 #5b463d',
+    fontDisplay: 'Impact, sans-serif',
+    fontBody: 'system-ui, sans-serif',
+    fontMono: 'ui-monospace, monospace'
+  });
+
+  assert.equal(isTokenForgeJson(exported), true);
+  assert.equal(exported.$version, '1.0');
+  assert.equal(exported.mode, 'dark');
+  assert.equal(exported.$forge.bw, 3);
+  assert.equal(exported.$forge.shadow, 'hard');
+  assert.equal(exported.color.accent.$value, '#e11d48');
+
+  // 2. Re-import exported Token Forge JSON back into RinkBox
+  const imported = parseTokenForgeJson(exported);
+  assert.equal(imported.colorMode, 'dark');
+  assert.equal(imported.styleSystem, 'brutalist');
+  assert.equal(imported.customColors['--bg'], '#1a1412');
+  assert.equal(imported.customColors['--accent'], '#e11d48');
+  assert.equal(imported.customTokens['--font-display'], 'Impact, sans-serif');
+  assert.equal(imported.customTokens['--radius'], '2px');
+
+  // 3. Parse Token Forge CSS export (including OKLCH & frosted glass inference)
+  const cssSample = `
+:root {
+  color-scheme: dark;
+  --color-bg: oklch(0.18 0.02 250);
+  --color-surface: oklch(0.24 0.02 250);
+  --color-fg: oklch(0.95 0.01 250);
+  --color-accent: oklch(0.68 0.19 200);
+  --font-display: 'Space Grotesk', sans-serif;
+  --radius-card: 18px;
+  --card-blur: 14px;
+}
+`;
+  const parsedCss = parseTokenForgeCss(cssSample);
+  assert.equal(parsedCss.colorMode, 'dark');
+  assert.equal(parsedCss.styleSystem, 'glass');
+  assert.equal(parsedCss.customColors['--bg'], 'oklch(0.18 0.02 250)');
+  assert.equal(parsedCss.customColors['--accent'], 'oklch(0.68 0.19 200)');
+  assert.equal(parsedCss.customTokens['--font-display'], "'Space Grotesk', sans-serif");
+  assert.equal(parsedCss.customTokens['--radius'], '18px');
 });

@@ -21,6 +21,12 @@ import {
   parsePlayersList,
   generateSeasons
 } from './shared-data.js';
+import {
+  isTokenForgeJson,
+  parseTokenForgeJson,
+  parseTokenForgeCss,
+  exportToTokenForgeJson
+} from './tokenforge-bridge.js';
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -44,6 +50,8 @@ const state = {
   playerTeamMap: new Map(),
   matches: [],
   exactMatch: null,
+  notDupeOpen: false,
+  notDupeReason: '',
   showSetGaps: true,
   setsMode: 'tiles',
   filmstripSelectedId: null,
@@ -163,7 +171,15 @@ function setupDialogs() {
   });
 }
 
-// --- Themes, Display Options & Scroll-State Header ---
+// --- Themes, Style Systems, TokenForge & Scroll-State Header ---
+const STYLE_SYSTEMS = [
+  { id: 'ledger', name: 'Rink Ledger', desc: 'Clean modern card desk & crisp tables', preview: 'A' },
+  { id: 'brutalist', name: '90s Card Shop', desc: 'Bold ink borders, hard offset shadows & punchy labels', preview: '90s' },
+  { id: 'glass', name: 'Arena Glass', desc: 'Frosted translucent panes, soft glow & ambient depth', preview: '✦' },
+  { id: 'vintage', name: 'Vintage Binder', desc: 'Classic serif headings, double-rule frames & warm paper', preview: 'Vf' },
+  { id: 'terminal', name: 'Pro Grader', desc: 'Monospace slab spec sheet, sharp corners & subtle grid', preview: '>_'}
+];
+
 const UI_THEMES = [
   { id: 'ice', name: 'Rink Ice', desc: 'Crisp arena blue', dots: ['#f4f6f9', '#1552b8', '#f59e0b'] },
   { id: 'flames', name: 'Flames C of Red', desc: 'Calgary crimson & gold', dots: ['#faf5f2', '#b91c2e', '#d97706'] },
@@ -175,8 +191,10 @@ const UI_THEMES = [
 ];
 
 const DEFAULT_UI_PREFS = {
+  styleSystem: 'ledger',
   theme: 'ice',
   customColors: {},
+  customTokens: {},
   density: 'comfortable',
   corners: 'rounded',
   layout: 'table',
@@ -187,7 +205,31 @@ const DEFAULT_UI_PREFS = {
   autoHideHeader: true
 };
 
-const EDITABLE_COLOR_VARS = ['--bg', '--surface', '--accent', '--text', '--border-strong', '--dupe-border'];
+const ALL_CUSTOM_COLOR_VARS = [
+  '--bg',
+  '--surface',
+  '--surface-subtle',
+  '--text',
+  '--text-muted',
+  '--border',
+  '--border-strong',
+  '--accent',
+  '--accent-text',
+  '--accent-soft',
+  '--accent-hover',
+  '--dupe-border',
+  '--danger',
+  '--pc-text'
+];
+
+const ALL_CUSTOM_TOKEN_VARS = [
+  '--font-display',
+  '--font-body',
+  '--font-mono',
+  '--radius',
+  '--radius-sm',
+  '--shadow'
+];
 
 function cssColorToHex(colorStr) {
   const probe = document.createElement('span');
@@ -218,14 +260,19 @@ function downloadJsonFile(filename, data) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-let uiPrefs = { ...DEFAULT_UI_PREFS, customColors: {} };
+let uiPrefs = { ...DEFAULT_UI_PREFS, customColors: {}, customTokens: {} };
 
 function loadUiPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem('rinkbox-ui-prefs') || '{}');
-    uiPrefs = { ...DEFAULT_UI_PREFS, ...raw, customColors: { ...(raw.customColors || {}) } };
+    uiPrefs = {
+      ...DEFAULT_UI_PREFS,
+      ...raw,
+      customColors: { ...(raw.customColors || {}) },
+      customTokens: { ...(raw.customTokens || {}) }
+    };
   } catch {
-    uiPrefs = { ...DEFAULT_UI_PREFS, customColors: {} };
+    uiPrefs = { ...DEFAULT_UI_PREFS, customColors: {}, customTokens: {} };
   }
 }
 
@@ -246,12 +293,21 @@ function syncColorPickersToComputed() {
 
 function applyUiPrefs() {
   const root = document.documentElement;
+  if (uiPrefs.styleSystem && uiPrefs.styleSystem !== 'ledger') root.dataset.style = uiPrefs.styleSystem;
+  else delete root.dataset.style;
+
   if (uiPrefs.theme && uiPrefs.theme !== 'ice') root.dataset.theme = uiPrefs.theme;
   else delete root.dataset.theme;
 
-  // Apply or clear direct custom color overrides independently of theme style
-  for (const v of EDITABLE_COLOR_VARS) {
+  // Apply or clear direct custom color overrides independently of style system
+  for (const v of ALL_CUSTOM_COLOR_VARS) {
     if (uiPrefs.customColors?.[v]) root.style.setProperty(v, uiPrefs.customColors[v]);
+    else root.style.removeProperty(v);
+  }
+
+  // Apply or clear Token Forge typography/radius/shadow token overrides
+  for (const v of ALL_CUSTOM_TOKEN_VARS) {
+    if (uiPrefs.customTokens?.[v]) root.style.setProperty(v, uiPrefs.customTokens[v]);
     else root.style.removeProperty(v);
   }
 
@@ -287,6 +343,7 @@ function applyUiPrefs() {
     btn.setAttribute('aria-pressed', String(active));
   }
 
+  for (const r of $$('input[name="ui-style"]')) r.checked = r.value === uiPrefs.styleSystem;
   for (const r of $$('input[name="ui-theme"]')) r.checked = r.value === uiPrefs.theme;
   for (const r of $$('input[name="ui-density"]')) r.checked = r.value === uiPrefs.density;
   for (const r of $$('input[name="ui-corners"]')) r.checked = r.value === uiPrefs.corners;
@@ -307,6 +364,23 @@ function applyUiPrefs() {
 function setupThemeControl() {
   const meta = $('meta[name="color-scheme"]');
   const radios = $$('input[name="theme-mode"]');
+
+  // Render Style System cards
+  const styleGrid = $('#style-system-grid');
+  if (styleGrid) {
+    styleGrid.innerHTML = STYLE_SYSTEMS.map(
+      (s) => `
+      <label class="theme-swatch">
+        <input type="radio" name="ui-style" value="${s.id}">
+        <span class="theme-swatch-head">
+          <span>${escapeHtml(s.name)}</span>
+          <span class="badge badge-neutral" aria-hidden="true">${escapeHtml(s.preview)}</span>
+        </span>
+        <span class="theme-swatch-desc">${escapeHtml(s.desc)}</span>
+      </label>
+    `
+    ).join('');
+  }
 
   // Render visual theme swatch cards
   const swatchGrid = $('#theme-swatch-grid');
@@ -346,6 +420,18 @@ function setupThemeControl() {
         if (mode === 'system') localStorage.removeItem('color-scheme');
         else localStorage.setItem('color-scheme', mode);
       } catch {}
+      syncColorPickersToComputed();
+    });
+  }
+
+  for (const r of $$('input[name="ui-style"]')) {
+    r.addEventListener('change', () => {
+      if (!r.checked) return;
+      uiPrefs.styleSystem = r.value;
+      // Clear Token Forge shape/font token overrides so the chosen Style System shines cleanly
+      uiPrefs.customTokens = {};
+      saveUiPrefs();
+      applyUiPrefs();
     });
   }
 
@@ -371,9 +457,10 @@ function setupThemeControl() {
 
   $('#btn-clear-custom-colors')?.addEventListener('click', () => {
     uiPrefs.customColors = {};
+    uiPrefs.customTokens = {};
     saveUiPrefs();
     applyUiPrefs();
-    showToast('Cleared custom color tweaks.');
+    showToast('Cleared custom color & token overrides.');
   });
 
   const getCurrentColorMode = () => {
@@ -383,6 +470,27 @@ function setupThemeControl() {
       return 'system';
     }
   };
+
+  function applyTokenForgeImport(parsed) {
+    const colorCount = Object.keys(parsed.customColors || {}).length;
+    const tokenCount = Object.keys(parsed.customTokens || {}).length;
+    if (colorCount + tokenCount === 0) {
+      throw new Error('No Token Forge CSS variables or color tokens found.');
+    }
+    uiPrefs.customColors = { ...(parsed.customColors || {}) };
+    uiPrefs.customTokens = { ...(parsed.customTokens || {}) };
+    if (parsed.styleSystem) uiPrefs.styleSystem = parsed.styleSystem;
+    if (parsed.colorMode === 'dark' || parsed.colorMode === 'light') {
+      try {
+        localStorage.setItem('color-scheme', parsed.colorMode);
+      } catch {}
+      syncColorSchemeUI();
+    }
+    saveUiPrefs();
+    applyUiPrefs();
+    const styleLabel = STYLE_SYSTEMS.find((s) => s.id === uiPrefs.styleSystem)?.name || uiPrefs.styleSystem;
+    showToast(`Applied Token Forge (${colorCount} colors, ${tokenCount} tokens · ${styleLabel})!`);
+  }
 
   $('#btn-export-colors-only')?.addEventListener('click', () => {
     downloadJsonFile(`rinkbox-colors-${uiPrefs.theme}.json`, {
@@ -397,16 +505,18 @@ function setupThemeControl() {
   });
 
   $('#btn-export-full-theme')?.addEventListener('click', () => {
-    downloadJsonFile(`rinkbox-theme-${uiPrefs.theme}.json`, {
+    downloadJsonFile(`rinkbox-theme-${uiPrefs.styleSystem}-${uiPrefs.theme}.json`, {
       app: 'RinkBox',
       type: 'full-theme',
-      version: 1,
+      version: 2,
       colorScheme: {
         basePalette: uiPrefs.theme,
         colorMode: getCurrentColorMode(),
         customColors: uiPrefs.customColors || {}
       },
       style: {
+        styleSystem: uiPrefs.styleSystem,
+        customTokens: uiPrefs.customTokens || {},
         density: uiPrefs.density,
         corners: uiPrefs.corners,
         layout: uiPrefs.layout,
@@ -419,12 +529,49 @@ function setupThemeControl() {
     showToast('Exported full theme JSON.');
   });
 
+  $('#btn-export-tokenforge')?.addEventListener('click', () => {
+    const cs = getComputedStyle(document.documentElement);
+    const colors = {};
+    for (const v of ALL_CUSTOM_COLOR_VARS) {
+      const raw = uiPrefs.customColors?.[v] || cs.getPropertyValue(v).trim();
+      if (raw) colors[v] = cssColorToHex(raw);
+    }
+    const mode =
+      getCurrentColorMode() === 'dark' ||
+      (getCurrentColorMode() === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
+        ? 'dark'
+        : 'light';
+    const tfJson = exportToTokenForgeJson({
+      colors,
+      styleSystem: uiPrefs.styleSystem,
+      colorMode: mode,
+      radiusCard: uiPrefs.customTokens?.['--radius'] || cs.getPropertyValue('--radius').trim() || '10px',
+      radiusBtn: uiPrefs.customTokens?.['--radius-sm'] || cs.getPropertyValue('--radius-sm').trim() || '6px',
+      shadowCard: uiPrefs.customTokens?.['--shadow'] || cs.getPropertyValue('--shadow').trim() || 'none',
+      fontDisplay: uiPrefs.customTokens?.['--font-display'] || cs.getPropertyValue('--font-display').trim() || 'system-ui, sans-serif',
+      fontBody: uiPrefs.customTokens?.['--font-body'] || cs.getPropertyValue('--font-body').trim() || 'system-ui, sans-serif',
+      fontMono: uiPrefs.customTokens?.['--font-mono'] || cs.getPropertyValue('--font-mono').trim() || 'ui-monospace, monospace'
+    });
+    downloadJsonFile(`rinkbox-${uiPrefs.styleSystem}-${uiPrefs.theme}.tokenforge.json`, tfJson);
+    showToast('Exported Token Forge JSON (re-importable in Token Forge!).');
+  });
+
   $('#import-theme-file')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     try {
-      const data = JSON.parse(await file.text());
+      const text = (await file.text()).trim();
+      const isCss = file.name.toLowerCase().endsWith('.css') || !text.startsWith('{');
+      if (isCss) {
+        applyTokenForgeImport(parseTokenForgeCss(text));
+        return;
+      }
+      const data = JSON.parse(text);
+      if (isTokenForgeJson(data)) {
+        applyTokenForgeImport(parseTokenForgeJson(data));
+        return;
+      }
       const scheme = data.type === 'full-theme' ? data.colorScheme || {} : data;
       if (scheme.basePalette) uiPrefs.theme = scheme.basePalette;
       uiPrefs.customColors = scheme.customColors && typeof scheme.customColors === 'object' ? { ...scheme.customColors } : {};
@@ -436,7 +583,9 @@ function setupThemeControl() {
         syncColorSchemeUI();
       }
       if (data.type === 'full-theme' && data.style) {
-        Object.assign(uiPrefs, data.style);
+        const { customTokens, ...restStyle } = data.style;
+        Object.assign(uiPrefs, restStyle);
+        uiPrefs.customTokens = customTokens && typeof customTokens === 'object' ? { ...customTokens } : {};
       }
       saveUiPrefs();
       applyUiPrefs();
@@ -444,7 +593,30 @@ function setupThemeControl() {
       else if (uiPrefs.layout === 'filmstrip') renderFilmstripView(state.cards);
       showToast(data.type === 'full-theme' ? 'Imported full theme!' : 'Imported color scheme!');
     } catch (err) {
-      showToast(`Invalid theme JSON: ${err.message}`);
+      showToast(`Import failed: ${err.message}`);
+    }
+  });
+
+  $('#btn-apply-tf-paste')?.addEventListener('click', () => {
+    const raw = ($('#tf-paste-input')?.value || '').trim();
+    if (!raw) {
+      showToast('Paste Token Forge JSON or tokens.css first.');
+      return;
+    }
+    try {
+      if (raw.startsWith('{')) {
+        const data = JSON.parse(raw);
+        if (isTokenForgeJson(data)) {
+          applyTokenForgeImport(parseTokenForgeJson(data));
+        } else {
+          throw new Error('JSON does not look like a Token Forge export.');
+        }
+      } else {
+        applyTokenForgeImport(parseTokenForgeCss(raw));
+      }
+      $('#tf-paste-input').value = '';
+    } catch (err) {
+      showToast(`Token Forge parse error: ${err.message}`);
     }
   });
 
@@ -496,12 +668,12 @@ function setupThemeControl() {
   }
 
   $('#btn-reset-ui-prefs')?.addEventListener('click', () => {
-    uiPrefs = { ...DEFAULT_UI_PREFS, customColors: {} };
+    uiPrefs = { ...DEFAULT_UI_PREFS, customColors: {}, customTokens: {} };
     saveUiPrefs();
     try { localStorage.removeItem('color-scheme'); } catch {}
     syncColorSchemeUI();
     applyUiPrefs();
-    showToast('Reset theme, colors, and display options to defaults.');
+    showToast('Reset style system, colors, and display options to defaults.');
   });
 
   // Scroll-state auto-hide header fallback for browsers without container-type: scroll-state
@@ -828,6 +1000,8 @@ async function checkDupeRadar() {
   if (!card_number && player.length < 2) {
     state.matches = [];
     state.exactMatch = null;
+    state.notDupeOpen = false;
+    state.notDupeReason = '';
     renderDupeRadar();
     return;
   }
@@ -841,11 +1015,24 @@ async function checkDupeRadar() {
       (card_number && !player && state.matches.length === 1 && state.matches[0].match_score >= 85
         ? state.matches[0]
         : null);
+    if (!state.matches.length) {
+      state.notDupeOpen = false;
+      state.notDupeReason = '';
+    }
     renderDupeRadar();
   } catch {}
 }
 
 const debouncedDupeRadar = debounce(checkDupeRadar, 90);
+
+const NOT_DUPE_QUICK_REASONS = [
+  'Diff. Variant / Foil',
+  'Diff. Patch',
+  'Diff. Sig',
+  'Diff. Condition',
+  'Photo / SP',
+  'Check Later'
+];
 
 function renderDupeRadar() {
   const radar = $('#dupe-radar');
@@ -880,26 +1067,71 @@ function renderDupeRadar() {
       ]
         .filter(Boolean)
         .join(' ');
-      const meta = [m.season, m.set_name, `${m.thickness_pt}pt`, m.protection, m.location].filter(Boolean).join(' · ');
+      const specs = [
+        m.season,
+        m.set_name,
+        m.subset,
+        m.material,
+        m.finish && m.finish !== 'None / Matte' ? m.finish : '',
+        m.thickness_pt ? `${m.thickness_pt}pt` : '',
+        m.patch_type,
+        m.sig_variation,
+        m.serial_number,
+        m.protection,
+        m.condition,
+        m.location ? `Box: ${m.location}` : '',
+        m.distinct_reason ? `≠ ${m.distinct_reason}` : '',
+        m.notes ? `Note: ${m.notes}` : ''
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const thumb = m.photo_front
+        ? `<img src="/photos/${encodeURIComponent(m.photo_front)}" alt="" class="dupe-match-thumb">`
+        : '';
       return `
         <div class="dupe-match-row">
           <div class="dupe-match-info">
-            <span class="badge badge-dupe">Owned ×${m.qty}</span>
-            <strong>${escapeHtml(label)}</strong>
-            <span class="muted">${escapeHtml(meta)}</span>
+            ${thumb}
+            <div>
+              <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
+                <span class="badge badge-dupe">Owned ×${m.qty}</span>
+                <strong>${escapeHtml(label)}</strong>
+              </div>
+              <div class="dupe-match-specs">${escapeHtml(specs)}</div>
+            </div>
           </div>
           <div class="dupe-match-actions">
             <button type="button" class="btn btn-sm btn-dupe" data-radar-inc="${m.id}">
               +${qtyToAdd} Dupe (→ ${m.qty + qtyToAdd})
             </button>
-            <button type="button" class="btn btn-sm btn-secondary" data-radar-edit="${m.id}">Edit</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-radar-not-dupe="1">Not a Dupe!</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-radar-edit="${m.id}">Edit</button>
           </div>
         </div>
       `;
     })
     .join('');
 
-  radar.innerHTML = `<div class="dupe-radar-header">Duplicate Radar — Already in your collection</div>${rows}`;
+  const notDupePanel = state.notDupeOpen
+    ? `
+      <div class="not-dupe-panel">
+        <div style="font-size:0.82rem;font-weight:700;">Save as a Separate Card (Not a Dupe)</div>
+        <div class="muted" style="font-size:0.78rem;">Won't merge with the card above — jot down why it's different so future-you remembers!</div>
+        <div class="not-dupe-reasons">
+          ${NOT_DUPE_QUICK_REASONS.map(
+            (reason) => `<button type="button" class="pill-btn" data-not-dupe-pill="${escapeHtml(reason)}">${escapeHtml(reason)}</button>`
+          ).join('')}
+        </div>
+        <div class="not-dupe-row">
+          <input id="in-not-dupe-reason" value="${escapeHtml(state.notDupeReason)}" placeholder="Why is it different? (e.g. 3-color patch, no # on auto, foil tint, check later)">
+          <button type="button" class="btn btn-sm btn-primary" data-radar-add-separate="1">Add as Separate Card</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-radar-cancel-separate="1">Cancel</button>
+        </div>
+      </div>
+    `
+    : '';
+
+  radar.innerHTML = `<div class="dupe-radar-header">Duplicate Radar — Compare against what you already own</div>${rows}${notDupePanel}`;
 }
 
 // --- Recent Session Tape ---
@@ -989,6 +1221,7 @@ function buildCardBadgesHtml(c) {
   if (c.for_trade) tags.push('<span class="badge badge-trade">TRADE</span>');
   if (c.is_sentimental) tags.push('<span class="badge badge-sent">✦ Sentimental</span>');
   if (c.is_blah) tags.push('<span class="badge badge-blah">~ Blah</span>');
+  if (c.distinct_reason) tags.push(`<span class="badge badge-distinct" title="Marked Not a Dupe">≠ ${escapeHtml(c.distinct_reason)}</span>`);
   return tags;
 }
 
@@ -2179,6 +2412,8 @@ function resetCardFieldsAfterAdd() {
   }
   state.matches = [];
   state.exactMatch = null;
+  state.notDupeOpen = false;
+  state.notDupeReason = '';
   renderDupeRadar();
   updateIntakeLiveHints();
   $('#in-number').focus();
@@ -2196,17 +2431,25 @@ async function incrementCardWithUndo(id, delta = 1) {
   return res;
 }
 
-async function handleIntakeSubmit(e) {
-  e.preventDefault();
+async function submitIntakeCard({ forceSeparate = false, distinctReason = '' } = {}) {
   saveStickyIntake();
 
   const qtyToAdd = Math.max(1, Number.parseInt($('#in-qty').value || '1', 10) || 1);
-  const playerVal = $('#in-player').value.trim();
+  let playerVal = $('#in-player').value.trim();
 
-  if (!playerVal && state.exactMatch) {
+  if (!playerVal && state.exactMatch && !forceSeparate) {
     await incrementCardWithUndo(state.exactMatch.id, qtyToAdd);
     resetCardFieldsAfterAdd();
     return;
+  }
+
+  if (!playerVal && forceSeparate) {
+    const ref = state.exactMatch || state.matches[0];
+    if (ref?.player) {
+      playerVal = ref.player;
+      $('#in-player').value = ref.player;
+      if (!$('#in-team').value.trim() && ref.team) $('#in-team').value = ref.team;
+    }
   }
 
   if (!playerVal) {
@@ -2248,7 +2491,9 @@ async function handleIntakeSubmit(e) {
     is_fav: $('#in-fav').checked ? 1 : 0,
     is_sentimental: $('#in-sentimental').checked ? 1 : 0,
     is_blah: $('#in-blah').checked ? 1 : 0,
-    mergeIfExists: true
+    distinct_reason: forceSeparate ? (distinctReason.trim() || 'Marked Not a Dupe') : '',
+    forceSeparate,
+    mergeIfExists: !forceSeparate
   };
 
   try {
@@ -2259,6 +2504,10 @@ async function handleIntakeSubmit(e) {
     if (result.action === 'incremented') {
       showToast(`Merged dupe: ${label} (${result.previousQty} → ${c.qty})`, {
         undo: () => api(`/api/cards/${c.id}/qty`, { method: 'POST', body: { delta: -result.delta } })
+      });
+    } else if (forceSeparate) {
+      showToast(`Added separately (≠ ${c.distinct_reason}): ${label}`, {
+        undo: () => api(`/api/cards/${c.id}`, { method: 'DELETE' })
       });
     } else {
       showToast(`Added ${label} (${c.thickness_pt}pt · ${c.protection})`, {
@@ -2271,6 +2520,11 @@ async function handleIntakeSubmit(e) {
   } catch (err) {
     showToast(`Error: ${err.message}`);
   }
+}
+
+async function handleIntakeSubmit(e) {
+  e.preventDefault();
+  await submitIntakeCard({ forceSeparate: false });
 }
 
 // --- Edit Single Card Dialog ---
@@ -2320,6 +2574,7 @@ function populateAndShowEdit(c) {
   $('#ed-graded').value = c.graded || '';
   $('#ed-location').value = c.location || '';
   $('#ed-value').value = c.est_value ?? '';
+  if ($('#ed-distinct-reason')) $('#ed-distinct-reason').value = c.distinct_reason || '';
   $('#ed-notes').value = c.notes || '';
   $('#ed-rookie').checked = Boolean(c.is_rookie);
   $('#ed-auto').checked = Boolean(c.is_auto);
@@ -2782,8 +3037,61 @@ function wireEvents() {
       resetCardFieldsAfterAdd();
       return;
     }
+
+    const notDupeBtn = e.target.closest('[data-radar-not-dupe]');
+    if (notDupeBtn) {
+      state.notDupeOpen = true;
+      const ref = state.exactMatch || state.matches[0];
+      if (ref && !$('#in-player').value.trim()) {
+        $('#in-player').value = ref.player || '';
+        if (!$('#in-team').value.trim() && ref.team) $('#in-team').value = ref.team;
+      }
+      renderDupeRadar();
+      $('#in-not-dupe-reason')?.focus();
+      return;
+    }
+
+    const pillBtn = e.target.closest('[data-not-dupe-pill]');
+    if (pillBtn) {
+      state.notDupeReason = pillBtn.dataset.notDupePill;
+      const input = $('#in-not-dupe-reason');
+      if (input) {
+        input.value = state.notDupeReason;
+        input.focus();
+      }
+      return;
+    }
+
+    const cancelSepBtn = e.target.closest('[data-radar-cancel-separate]');
+    if (cancelSepBtn) {
+      state.notDupeOpen = false;
+      state.notDupeReason = '';
+      renderDupeRadar();
+      return;
+    }
+
+    const addSepBtn = e.target.closest('[data-radar-add-separate]');
+    if (addSepBtn) {
+      const reason = ($('#in-not-dupe-reason')?.value || state.notDupeReason || '').trim();
+      await submitIntakeCard({ forceSeparate: true, distinctReason: reason });
+      return;
+    }
+
     const editBtn = e.target.closest('[data-radar-edit]');
     if (editBtn) openEditDialog(Number(editBtn.dataset.radarEdit));
+  });
+
+  $('#dupe-radar').addEventListener('input', (e) => {
+    if (e.target.id === 'in-not-dupe-reason') {
+      state.notDupeReason = e.target.value;
+    }
+  });
+
+  $('#dupe-radar').addEventListener('keydown', async (e) => {
+    if (e.target.id === 'in-not-dupe-reason' && e.key === 'Enter') {
+      e.preventDefault();
+      await submitIntakeCard({ forceSeparate: true, distinctReason: e.target.value.trim() });
+    }
   });
 
   $('#recent-tape').addEventListener('click', async (e) => {
@@ -3063,6 +3371,7 @@ function wireEvents() {
       graded: $('#ed-graded').value.trim(),
       location: $('#ed-location').value.trim(),
       est_value: $('#ed-value').value === '' ? null : $('#ed-value').value,
+      distinct_reason: $('#ed-distinct-reason') ? $('#ed-distinct-reason').value.trim() : '',
       notes: $('#ed-notes').value.trim(),
       is_rookie: $('#ed-rookie').checked ? 1 : 0,
       is_auto: $('#ed-auto').checked ? 1 : 0,

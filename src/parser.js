@@ -205,6 +205,7 @@ export const CSV_COLUMNS = [
   'graded',
   'location',
   'est_value',
+  'distinct_reason',
   'notes'
 ];
 
@@ -327,6 +328,7 @@ export function parseCsv(text) {
       graded: pick(obj, 'graded', 'grade', 'slab'),
       location: pick(obj, 'location', 'box', 'binder', 'storage'),
       est_value: pick(obj, 'est_value', 'value', 'price') || null,
+      distinct_reason: pick(obj, 'distinct_reason', 'not_a_dupe', 'difference'),
       notes: pick(obj, 'notes', 'note', 'comments')
     });
   }

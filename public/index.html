@@ -12,11 +12,17 @@
       var ui = JSON.parse(localStorage.getItem('rinkbox-ui-prefs') || '{}');
       var root = document.documentElement;
       if (ui.theme) root.dataset.theme = ui.theme;
+      if (ui.styleSystem) root.dataset.style = ui.styleSystem;
       if (ui.density) root.dataset.density = ui.density;
       if (ui.corners) root.dataset.corners = ui.corners;
       if (ui.customColors && typeof ui.customColors === 'object') {
         Object.keys(ui.customColors).forEach(function (k) {
           if (ui.customColors[k]) root.style.setProperty(k, ui.customColors[k]);
+        });
+      }
+      if (ui.customTokens && typeof ui.customTokens === 'object') {
+        Object.keys(ui.customTokens).forEach(function (k) {
+          if (ui.customTokens[k]) root.style.setProperty(k, ui.customTokens[k]);
         });
       }
     } catch {}
@@ -1028,6 +1034,11 @@
       </div>
 
       <div class="field">
+        <label for="ed-distinct-reason">Not-a-Dupe Difference Note (keeps separate from similar cards)</label>
+        <input id="ed-distinct-reason" name="distinct_reason" placeholder="e.g. 3-color patch vs 2-color, French back, softer corners, check later">
+      </div>
+
+      <div class="field">
         <label for="ed-notes">Notes</label>
         <textarea id="ed-notes" name="notes" rows="2" placeholder="e.g. sharp corners, 3-color patch, slight Allure curve"></textarea>
       </div>
@@ -1098,8 +1109,14 @@
     </div>
     <div class="dialog-body tools-sections">
       <section class="tools-section">
-        <h3>1. Color Scheme Palette (Independent of Theme Style)</h3>
-        <p class="muted">Pick a starting palette, then tweak any color directly below — or export/import colors on their own or bundled with your layout theme.</p>
+        <h3>1. Style System (Layout, Typography, Borders &amp; Vibe)</h3>
+        <p class="muted">Swap the entire visual design system independently of your color palette.</p>
+        <div id="style-system-grid" class="theme-swatch-grid" role="radiogroup" aria-label="Style system"></div>
+      </section>
+
+      <section class="tools-section">
+        <h3>2. Color Scheme Palette (Independent of Style System)</h3>
+        <p class="muted">Pick a palette, tweak any color directly below, or import/export with <strong>Token Forge</strong>.</p>
         <div id="theme-swatch-grid" class="theme-swatch-grid" role="radiogroup" aria-label="Color theme palette"></div>
 
         <div class="color-customizer">
@@ -1116,18 +1133,29 @@
             <label class="color-picker-chip"><input type="color" data-color-var="--dupe-border"><span>Dupe Accent</span></label>
           </div>
           <div class="tools-btn-row" style="margin-top:0.35rem;">
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-export-colors-only">Export Colors Only (.json)</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-export-colors-only">Export Colors (.json)</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-export-full-theme">Export Full Theme (.json)</button>
-            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-              Import Colors / Theme
-              <input type="file" id="import-theme-file" accept=".json,application/json" hidden>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-export-tokenforge">Export Token Forge JSON</button>
+            <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+              Import Theme / Token Forge
+              <input type="file" id="import-theme-file" accept=".json,.css,application/json,text/css" hidden>
             </label>
           </div>
+          <details class="tools-details" style="margin-top:0.35rem;">
+            <summary>Paste Token Forge JSON or tokens.css directly</summary>
+            <div class="tools-details-body" style="gap:0.5rem;">
+              <textarea id="tf-paste-input" rows="4" placeholder="Paste Token Forge JSON export or :root { --color-bg: ... } CSS right here..."></textarea>
+              <div class="tools-btn-row">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-apply-tf-paste">Apply Token Forge Tokens</button>
+                <span class="muted">Supports OKLCH, Hex, fonts, radii, shadows &amp; style inference.</span>
+              </div>
+            </div>
+          </details>
         </div>
       </section>
 
       <section class="tools-section">
-        <h3>2. Theme Style (Mode, Density &amp; Corners)</h3>
+        <h3>3. Mode, Density &amp; Corners</h3>
         <div class="prefs-row">
           <div class="pref-group">
             <span class="pref-label">Color Scheme</span>

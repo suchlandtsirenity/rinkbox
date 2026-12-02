@@ -140,7 +140,11 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
         : '';
   const notes = normalizeText(raw.notes);
   const card_format = inferCardFormat(players, normalizeText(raw.card_format));
-  const split_group = normalizeText(raw.split_group);
+  const distinct_reason = normalizeText(raw.distinct_reason);
+  let split_group = normalizeText(raw.split_group);
+  if (raw.forceSeparate && !split_group) {
+    split_group = `distinct-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  }
   const photo_front = normalizeText(raw.photo_front);
   const photo_back = normalizeText(raw.photo_back);
 
@@ -197,7 +201,8 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
     target_protection: normalizeText(raw.target_protection),
     photo_front,
     photo_back,
-    split_group
+    split_group,
+    distinct_reason
   };
 
   // Resolve two-layer protection (Sleeve + Case/Holder) via composable Auto rules
@@ -292,6 +297,7 @@ export function createCardStore(dbPath) {
       photo_front TEXT NOT NULL DEFAULT '',
       photo_back TEXT NOT NULL DEFAULT '',
       split_group TEXT NOT NULL DEFAULT '',
+      distinct_reason TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -326,7 +332,8 @@ export function createCardStore(dbPath) {
     ['target_protection', "TEXT NOT NULL DEFAULT ''"],
     ['photo_front', "TEXT NOT NULL DEFAULT ''"],
     ['photo_back', "TEXT NOT NULL DEFAULT ''"],
-    ['split_group', "TEXT NOT NULL DEFAULT ''"]
+    ['split_group', "TEXT NOT NULL DEFAULT ''"],
+    ['distinct_reason', "TEXT NOT NULL DEFAULT ''"]
   ];
   for (const [col, def] of migrations) {
     if (!existingCols.has(col)) {
@@ -716,7 +723,7 @@ export function createCardStore(dbPath) {
         is_fav, is_sentimental, is_blah,
         is_plate, plate_color, material, finish, patch_type, sig_variation, thickness_pt,
         condition, graded, location, est_value, notes,
-        sleeve, holder, protection, target_protection, photo_front, photo_back, split_group,
+        sleeve, holder, protection, target_protection, photo_front, photo_back, split_group, distinct_reason,
         created_at, updated_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?,
@@ -726,7 +733,7 @@ export function createCardStore(dbPath) {
         ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?
       )
     `),
@@ -742,7 +749,7 @@ export function createCardStore(dbPath) {
         is_fav = ?, is_sentimental = ?, is_blah = ?,
         is_plate = ?, plate_color = ?, material = ?, finish = ?, patch_type = ?, sig_variation = ?, thickness_pt = ?,
         condition = ?, graded = ?, location = ?, est_value = ?, notes = ?,
-        sleeve = ?, holder = ?, protection = ?, target_protection = ?, photo_front = ?, photo_back = ?, split_group = ?,
+        sleeve = ?, holder = ?, protection = ?, target_protection = ?, photo_front = ?, photo_back = ?, split_group = ?, distinct_reason = ?,
         updated_at = ?
       WHERE id = ?
     `)
@@ -757,7 +764,7 @@ export function createCardStore(dbPath) {
     const clean = sanitizeCardInput(raw, settings, { isUpdate: false });
     const now = new Date().toISOString();
 
-    if (mergeIfExists && !clean.split_group) {
+    if (mergeIfExists && !clean.split_group && !raw.forceSeparate) {
       const existing = stmts.getByFingerprint.get(clean.fingerprint);
       if (existing) {
         const previousQty = existing.qty;
@@ -815,6 +822,7 @@ export function createCardStore(dbPath) {
       clean.photo_front,
       clean.photo_back,
       clean.split_group,
+      clean.distinct_reason,
       now,
       now
     );
@@ -892,6 +900,7 @@ export function createCardStore(dbPath) {
       clean.photo_front,
       clean.photo_back,
       clean.split_group,
+      clean.distinct_reason,
       now,
       existing.id
     );
@@ -1032,6 +1041,7 @@ export function createCardStore(dbPath) {
       clean.photo_front,
       clean.photo_back,
       clean.split_group,
+      clean.distinct_reason,
       snapshot.created_at || now,
       now
     );
