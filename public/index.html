@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content =
+        localStorage.getItem('color-scheme') ?? 'light dark';
+    } catch {}
+  </script>
+  <title>RinkBox — Hockey Card Inventory</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+          <rect x="3" y="5" width="16" height="20" rx="2.5" fill="currentColor" opacity="0.22"></rect>
+          <rect x="6" y="3" width="16" height="20" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"></rect>
+          <ellipse cx="14" cy="14" rx="5.5" ry="2.6" fill="currentColor"></ellipse>
+          <path d="M8.5 14v2.6c0 1.4 2.5 2.6 5.5 2.6s5.5-1.2 5.5-2.6V14" fill="currentColor" opacity="0.72"></path>
+        </svg>
+        <div>
+          <h1 class="brand-title">RinkBox</h1>
+          <p class="brand-sub">Hockey Card Inventory</p>
+        </div>
+      </div>
+
+      <dl class="header-stats" aria-label="Collection summary">
+        <div class="stat-pill">
+          <dt>Total</dt>
+          <dd id="stat-total">0</dd>
+        </div>
+        <div class="stat-pill">
+          <dt>Unique</dt>
+          <dd id="stat-unique">0</dd>
+        </div>
+        <div class="stat-pill stat-pill-dupes">
+          <dt>Extras</dt>
+          <dd id="stat-extras">0</dd>
+        </div>
+        <div class="stat-pill">
+          <dt>Sets</dt>
+          <dd id="stat-sets">0</dd>
+        </div>
+      </dl>
+
+      <div class="header-actions">
+        <button type="button" class="btn btn-secondary" id="btn-open-bulk">
+          Bulk Paste
+        </button>
+        <button type="button" class="btn btn-secondary" id="btn-open-tools">
+          Backup &amp; Settings
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- Rapid Stack Intake -->
+    <section class="intake-card" aria-labelledby="intake-heading">
+      <div class="intake-header">
+        <div class="intake-title-wrap">
+          <h2 id="intake-heading">Quick Stack Entry</h2>
+          <span class="kbd-hint">Press <kbd>N</kbd> to log · <kbd>/</kbd> to search · <kbd>Enter</kbd> to add or +1 dupe</span>
+        </div>
+        <label class="lock-toggle">
+          <input type="checkbox" id="intake-lock-set" checked>
+          <span>Keep set &amp; box sticky</span>
+        </label>
+      </div>
+
+      <form id="intake-form" autocomplete="off" novalidate>
+        <!-- Sticky context row -->
+        <div class="intake-context-row">
+          <div class="field">
+            <label for="in-season">Season</label>
+            <input id="in-season" name="season" list="dl-seasons" placeholder="2024-25" inputmode="text">
+          </div>
+          <div class="field field-grow">
+            <label for="in-set">Brand / Set</label>
+            <input id="in-set" name="set_name" list="dl-sets" placeholder="Upper Deck Series 1">
+          </div>
+          <div class="field">
+            <label for="in-location">Box / Binder</label>
+            <input id="in-location" name="location" list="dl-locations" placeholder="Binder 1">
+          </div>
+          <div class="field field-compact">
+            <label for="in-condition">Cond.</label>
+            <select id="in-condition" name="condition">
+              <option value="MT">MT</option>
+              <option value="NM-MT" selected>NM-MT</option>
+              <option value="NM">NM</option>
+              <option value="EX-MT">EX-MT</option>
+              <option value="EX">EX</option>
+              <option value="VG">VG</option>
+              <option value="G">Good</option>
+              <option value="P">Poor</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Primary rapid card row -->
+        <div class="intake-main-row">
+          <div class="field field-num">
+            <label for="in-number">Card #</label>
+            <input id="in-number" name="card_number" placeholder="201">
+          </div>
+          <div class="field field-player">
+            <label for="in-player">Player <span class="req">*</span></label>
+            <input id="in-player" name="player" list="dl-players" placeholder="Connor Bedard" required>
+          </div>
+          <div class="field field-team">
+            <label for="in-team">Team</label>
+            <input id="in-team" name="team" list="dl-teams" placeholder="CHI">
+          </div>
+          <div class="field field-variant">
+            <label for="in-variant">Variant / Subset</label>
+            <input id="in-variant" name="variant" list="dl-variants" placeholder="Base" value="Base">
+          </div>
+          <div class="field field-qty">
+            <label for="in-qty">Qty</label>
+            <input id="in-qty" name="qty" type="number" min="1" max="999" value="1">
+          </div>
+          <div class="field field-submit">
+            <button type="submit" class="btn btn-primary btn-submit" id="btn-intake-submit">
+              Add Card
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick tags & optional extras -->
+        <div class="intake-tags-row">
+          <div class="chip-group" role="group" aria-label="Card attributes">
+            <label class="toggle-chip"><input type="checkbox" id="in-rookie" name="is_rookie"><span>RC</span></label>
+            <label class="toggle-chip"><input type="checkbox" id="in-auto" name="is_auto"><span>Auto</span></label>
+            <label class="toggle-chip"><input type="checkbox" id="in-mem" name="is_mem"><span>Mem / Patch</span></label>
+            <label class="toggle-chip"><input type="checkbox" id="in-insert" name="is_insert"><span>Insert</span></label>
+            <label class="toggle-chip"><input type="checkbox" id="in-pc" name="is_pc"><span>PC</span></label>
+            <label class="toggle-chip"><input type="checkbox" id="in-trade" name="for_trade"><span>For Trade</span></label>
+          </div>
+
+          <div class="intake-optional-fields">
+            <label class="inline-mini-field">
+              <span>Serial #</span>
+              <input id="in-serial" name="serial_number" placeholder="42/99">
+            </label>
+            <label class="inline-mini-field">
+              <span>Graded</span>
+              <input id="in-graded" name="graded" placeholder="PSA 10">
+            </label>
+            <label class="inline-mini-field">
+              <span>Est. $</span>
+              <input id="in-value" name="est_value" type="number" step="0.01" min="0" placeholder="0.00">
+            </label>
+          </div>
+        </div>
+      </form>
+
+      <!-- Live Duplicate Radar -->
+      <div id="dupe-radar" class="dupe-radar" hidden aria-live="polite"></div>
+
+      <!-- Recent session tape -->
+      <div id="recent-tape" class="recent-tape" hidden aria-label="Recently updated cards"></div>
+    </section>
+
+    <!-- Primary view tabs -->
+    <div class="workspace-nav">
+      <div class="view-tabs" role="tablist" aria-label="Inventory views">
+        <button type="button" role="tab" id="tab-inventory" aria-selected="true" aria-controls="panel-inventory" class="view-tab is-active" data-tab="inventory">
+          All Cards <span class="tab-badge" id="tab-badge-all">0</span>
+        </button>
+        <button type="button" role="tab" id="tab-dupes" aria-selected="false" aria-controls="panel-inventory" class="view-tab" data-tab="dupes">
+          Dupes &amp; Trade <span class="tab-badge tab-badge-dupes" id="tab-badge-dupes">0</span>
+        </button>
+        <button type="button" role="tab" id="tab-sets" aria-selected="false" aria-controls="panel-sets" class="view-tab" data-tab="sets">
+          Sets &amp; Checklists <span class="tab-badge" id="tab-badge-sets">0</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Inventory / Dupes Panel -->
+    <section id="panel-inventory" class="tab-panel" role="tabpanel" aria-labelledby="tab-inventory">
+      <!-- Dupes & Trade banner (visible in Dupes tab) -->
+      <div id="dupes-banner" class="dupes-banner" hidden>
+        <div class="dupes-banner-stats">
+          <div>
+            <span class="dupes-banner-label">Cards with Dupes</span>
+            <strong id="dupes-unique-count">0</strong>
+          </div>
+          <div>
+            <span class="dupes-banner-label">Total Extra Copies</span>
+            <strong id="dupes-extras-count">0</strong>
+          </div>
+          <div>
+            <span class="dupes-banner-label">Est. Extras Value</span>
+            <strong id="dupes-extras-value">$0</strong>
+          </div>
+        </div>
+        <div class="dupes-banner-actions">
+          <button type="button" class="btn btn-primary" id="btn-copy-trade-list">Copy Trade List</button>
+          <a href="/api/export/csv?dupes=1" class="btn btn-secondary" download>Export Dupes CSV</a>
+        </div>
+      </div>
+
+      <!-- Filter toolbar -->
+      <div class="filter-bar">
+        <div class="search-box">
+          <label for="filter-q" class="sr-only">Search cards</label>
+          <input id="filter-q" type="search" placeholder="Search player, #card, set, team, variant, box...">
+        </div>
+
+        <div class="filter-pills" id="quick-filter-pills" role="group" aria-label="Quick filters">
+          <button type="button" class="filter-pill is-active" data-view="all">All</button>
+          <button type="button" class="filter-pill" data-view="dupes">Dupes (2+)</button>
+          <button type="button" class="filter-pill" data-view="rookies">Rookies</button>
+          <button type="button" class="filter-pill" data-view="hits">Hits</button>
+          <button type="button" class="filter-pill" data-view="pc">PC</button>
+          <button type="button" class="filter-pill" data-view="trade">For Trade</button>
+        </div>
+
+        <div class="filter-selects">
+          <select id="filter-season" aria-label="Filter by season"><option value="">All seasons</option></select>
+          <select id="filter-set" aria-label="Filter by set"><option value="">All sets</option></select>
+          <select id="filter-team" aria-label="Filter by team"><option value="">All teams</option></select>
+          <select id="filter-location" aria-label="Filter by box or binder"><option value="">All boxes</option></select>
+          <button type="button" class="btn btn-ghost" id="btn-reset-filters" hidden>Reset</button>
+        </div>
+      </div>
+
+      <!-- Bulk selection bar -->
+      <div id="bulk-bar" class="bulk-bar" hidden>
+        <span id="bulk-count">0 selected</span>
+        <div class="bulk-bar-actions">
+          <input id="bulk-location-input" list="dl-locations" placeholder="Move to box/binder...">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-move">Move</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-pc">Mark PC</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-bulk-trade">Mark Trade</button>
+          <button type="button" class="btn btn-danger btn-sm" id="btn-bulk-delete">Delete</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-bulk-clear">Clear</button>
+        </div>
+      </div>
+
+      <!-- Result summary line -->
+      <div class="table-meta-bar">
+        <p id="results-summary">0 cards</p>
+        <div id="table-sort-status" class="sr-only" role="status" aria-live="polite"></div>
+      </div>
+
+      <!-- Empty state -->
+      <div id="empty-state" class="empty-state" hidden>
+        <h3 id="empty-title">Your card box is empty</h3>
+        <p id="empty-desc">Start typing a card above (e.g. Season <strong>2024-25</strong>, Set <strong>Upper Deck Series 1</strong>, Card <strong>#201</strong>) — dupes merge automatically.</p>
+        <div class="empty-actions" id="empty-starter-actions">
+          <button type="button" class="btn btn-primary" id="btn-load-sample">Load 24 Sample Hockey Cards</button>
+          <button type="button" class="btn btn-secondary" id="btn-empty-bulk">Paste a List of Cards</button>
+        </div>
+      </div>
+
+      <!-- Accessible, sortable, responsive table -->
+      <div tabindex="0" role="region" aria-labelledby="cards-table-caption" class="table-wrapper" id="table-wrapper">
+        <table id="cards-table" class="cards-table">
+          <caption id="cards-table-caption" class="sr-only">Hockey card inventory</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="col-check">
+                <input type="checkbox" id="select-all-visible" aria-label="Select all visible cards">
+              </th>
+              <th scope="col" data-type="text" data-col="player">
+                <button type="button" commandfor="cards-table" command="--sort">
+                  Player <span class="sort-icon" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" data-type="text" data-col="season">
+                <button type="button" commandfor="cards-table" command="--sort">
+                  Season <span class="sort-icon" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" data-type="text" data-col="set">
+                <button type="button" commandfor="cards-table" command="--sort">
+                  Set &amp; Variant <span class="sort-icon" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" data-type="number" data-col="number">
+                <button type="button" commandfor="cards-table" command="--sort">
+                  # <span class="sort-icon" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" data-type="text" data-col="team">
+                <button type="button" commandfor="cards-table" command="--sort">
+                  Team <span class="sort-icon" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" data-type="number" data-col="qty">
+                <button type="button" commandfor="cards-table" command="--sort">
+                  Qty &amp; Dupes <span class="sort-icon" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" data-type="text" data-col="location">
+                <button type="button" commandfor="cards-table" command="--sort">
+                  Box / Cond. <span class="sort-icon" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" data-type="number" data-col="value">
+                <button type="button" commandfor="cards-table" command="--sort">
+                  Est. $ <span class="sort-icon" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" class="col-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="cards-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Sets & Checklists Panel -->
+    <section id="panel-sets" class="tab-panel is-inactive" role="tabpanel" aria-labelledby="tab-sets">
+      <div class="sets-intro">
+        <div>
+          <h2>Sets &amp; Number Checklists</h2>
+          <p>Click any owned number to add <strong>+1 dupe</strong>, or click a missing gap to jump straight into Quick Entry.</p>
+        </div>
+        <label class="lock-toggle">
+          <input type="checkbox" id="sets-show-gaps" checked>
+          <span>Show missing number gaps</span>
+        </label>
+      </div>
+      <div id="sets-grid" class="sets-grid"></div>
+    </section>
+  </main>
+
+  <!-- Toast with Undo -->
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+
+  <!-- Shared Datalists -->
+  <datalist id="dl-seasons"></datalist>
+  <datalist id="dl-sets"></datalist>
+  <datalist id="dl-locations"></datalist>
+  <datalist id="dl-players"></datalist>
+  <datalist id="dl-teams"></datalist>
+  <datalist id="dl-variants"></datalist>
+
+  <!-- Edit Card Dialog -->
+  <dialog id="edit-dialog" class="app-dialog" closedby="any" aria-labelledby="edit-dialog-title">
+    <div class="dialog-header">
+      <h2 id="edit-dialog-title">Edit Hockey Card</h2>
+      <button type="button" class="btn-icon" data-close-dialog="edit-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <form id="edit-form" class="dialog-body">
+      <input type="hidden" id="ed-id" name="id">
+      <div class="dialog-grid">
+        <div class="field">
+          <label for="ed-season">Season</label>
+          <input id="ed-season" name="season" list="dl-seasons">
+        </div>
+        <div class="field field-span-2">
+          <label for="ed-set">Brand / Set</label>
+          <input id="ed-set" name="set_name" list="dl-sets">
+        </div>
+        <div class="field">
+          <label for="ed-number">Card #</label>
+          <input id="ed-number" name="card_number">
+        </div>
+        <div class="field field-span-2">
+          <label for="ed-player">Player <span class="req">*</span></label>
+          <input id="ed-player" name="player" required>
+        </div>
+        <div class="field">
+          <label for="ed-team">Team</label>
+          <input id="ed-team" name="team" list="dl-teams">
+        </div>
+        <div class="field">
+          <label for="ed-variant">Variant / Parallel</label>
+          <input id="ed-variant" name="variant" list="dl-variants">
+        </div>
+        <div class="field">
+          <label for="ed-serial">Serial #</label>
+          <input id="ed-serial" name="serial_number" placeholder="e.g. 42/99">
+        </div>
+        <div class="field">
+          <label for="ed-qty">Quantity</label>
+          <input id="ed-qty" name="qty" type="number" min="1" max="9999" required>
+        </div>
+        <div class="field">
+          <label for="ed-condition">Condition</label>
+          <select id="ed-condition" name="condition">
+            <option value="MT">Mint (MT)</option>
+            <option value="NM-MT">Near Mint-Mint (NM-MT)</option>
+            <option value="NM">Near Mint (NM)</option>
+            <option value="EX-MT">Excellent-Mint (EX-MT)</option>
+            <option value="EX">Excellent (EX)</option>
+            <option value="VG">Very Good (VG)</option>
+            <option value="G">Good (G)</option>
+            <option value="P">Poor (P)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="ed-graded">Graded Slab</label>
+          <input id="ed-graded" name="graded" placeholder="e.g. PSA 10, BGS 9.5">
+        </div>
+        <div class="field">
+          <label for="ed-location">Box / Binder</label>
+          <input id="ed-location" name="location" list="dl-locations">
+        </div>
+        <div class="field">
+          <label for="ed-value">Est. Value ($ each)</label>
+          <input id="ed-value" name="est_value" type="number" step="0.01" min="0">
+        </div>
+      </div>
+
+      <div class="chip-group dialog-chips" role="group" aria-label="Card attributes">
+        <label class="toggle-chip"><input type="checkbox" id="ed-rookie" name="is_rookie"><span>RC</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="ed-auto" name="is_auto"><span>Auto</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="ed-mem" name="is_mem"><span>Mem / Patch</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="ed-insert" name="is_insert"><span>Insert</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="ed-pc" name="is_pc"><span>PC</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="ed-trade" name="for_trade"><span>For Trade</span></label>
+      </div>
+
+      <div class="field">
+        <label for="ed-notes">Notes</label>
+        <textarea id="ed-notes" name="notes" rows="2" placeholder="e.g. sharp corners, pulled from hobby box, soft top-left corner"></textarea>
+      </div>
+
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-danger" id="btn-ed-delete">Delete Card</button>
+        <div class="dialog-footer-right">
+          <button type="button" class="btn btn-secondary" data-close-dialog="edit-dialog">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Changes</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Bulk Paste Dialog -->
+  <dialog id="bulk-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="bulk-dialog-title">
+    <div class="dialog-header">
+      <h2 id="bulk-dialog-title">Bulk Paste Stack</h2>
+      <button type="button" class="btn-icon" data-close-dialog="bulk-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <p class="dialog-help">
+        Paste one card per line. RinkBox automatically detects <code>#number</code>, <code>Player</code>, <code>TEAM</code>, <code>x3</code> quantity, <code>RC</code>, <code>YG</code>, <code>AUTO</code>, <code>MEM</code>, <code>/99</code>, and merges duplicates into your existing cards!
+      </p>
+      <div class="dialog-grid">
+        <div class="field">
+          <label for="bk-season">Default Season</label>
+          <input id="bk-season" list="dl-seasons" placeholder="2024-25">
+        </div>
+        <div class="field">
+          <label for="bk-set">Default Set</label>
+          <input id="bk-set" list="dl-sets" placeholder="Upper Deck Series 1">
+        </div>
+        <div class="field">
+          <label for="bk-location">Default Box / Binder</label>
+          <input id="bk-location" list="dl-locations" placeholder="Binder 1">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="bk-text">Cards (one per line)</label>
+        <textarea id="bk-text" rows="7" placeholder="201 Connor Bedard CHI YG x2&#10;1 Connor McDavid EDM x4&#10;87 Sidney Crosby PIT AUTO /25&#10;#34 Auston Matthews TOR x3 | Box A"></textarea>
+      </div>
+
+      <div id="bk-preview" class="bulk-preview" hidden></div>
+
+      <div class="dialog-footer">
+        <label class="lock-toggle">
+          <input type="checkbox" id="bk-merge" checked>
+          <span>Merge matching duplicates (+qty)</span>
+        </label>
+        <div class="dialog-footer-right">
+          <button type="button" class="btn btn-secondary" id="btn-bk-preview">Preview Matches</button>
+          <button type="button" class="btn btn-primary" id="btn-bk-import">Import Cards</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Backup & Settings Dialog (includes 3-state color scheme control per modern-web-guidance) -->
+  <dialog id="tools-dialog" class="app-dialog" closedby="any" aria-labelledby="tools-dialog-title">
+    <div class="dialog-header">
+      <h2 id="tools-dialog-title">Backup, Import &amp; Settings</h2>
+      <button type="button" class="btn-icon" data-close-dialog="tools-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body tools-sections">
+      <section class="tools-section">
+        <h3>Appearance</h3>
+        <p class="muted">Follows your OS theme by default, or pin light/dark mode here.</p>
+        <div class="segmented-theme" role="radiogroup" aria-label="Color theme">
+          <label><input type="radio" name="theme-mode" value="system"><span>System</span></label>
+          <label><input type="radio" name="theme-mode" value="light"><span>Light</span></label>
+          <label><input type="radio" name="theme-mode" value="dark"><span>Dark</span></label>
+        </div>
+      </section>
+
+      <section class="tools-section">
+        <h3>Export Your Collection</h3>
+        <div class="tools-btn-row">
+          <a href="/api/export/csv" class="btn btn-secondary" download>Export Full CSV</a>
+          <a href="/api/export/csv?dupes=1" class="btn btn-secondary" download>Export Dupes CSV</a>
+          <a href="/api/export/json" class="btn btn-secondary" download>Download JSON Backup</a>
+        </div>
+      </section>
+
+      <section class="tools-section">
+        <h3>Import CSV or JSON Backup</h3>
+        <p class="muted">Import a spreadsheet (columns like <code>season</code>, <code>set_name</code>, <code>card_number</code>, <code>player</code>, <code>team</code>, <code>qty</code>) or a RinkBox JSON backup. Matching cards merge automatically.</p>
+        <div class="tools-btn-row">
+          <input type="file" id="import-file-input" accept=".csv,.json,text/csv,application/json">
+          <button type="button" class="btn btn-primary" id="btn-run-file-import">Import File</button>
+        </div>
+      </section>
+
+      <section class="tools-section">
+        <h3>Sample Data</h3>
+        <p class="muted">Want to explore RinkBox with a realistic set of rookies, base dupes, and Tim Hortons cards?</p>
+        <button type="button" class="btn btn-secondary" id="btn-tools-sample">Load 24 Sample Cards</button>
+      </section>
+    </div>
+    <div class="dialog-footer">
+      <span></span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="tools-dialog">Close</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

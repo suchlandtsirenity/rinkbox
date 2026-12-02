@@ -1,0 +1,9 @@
+data/
+*.db
+*.db-wal
+*.db-shm
+rinkbox-backup*.json
+rinkbox-hockey-*.csv
+.env
+.DS_Store
+node_modules/
