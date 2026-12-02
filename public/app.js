@@ -764,9 +764,9 @@ function getInitialPxPerMm() {
     const saved = Number.parseFloat(localStorage.getItem('rinkbox-px-per-mm'));
     if (Number.isFinite(saved) && saved >= 2 && saved <= 12) return saved;
   } catch {}
-  // Default: basic 15.6" 1920x1080 laptop screen
+  // Default: 15.3" 1920x1080 display (~340mm x 190mm -> ~5.67 physical px/mm)
   const dpr = window.devicePixelRatio || 1;
-  const ppi = Math.hypot(1920, 1080) / 15.6;
+  const ppi = Math.hypot(1920, 1080) / 15.3;
   return (ppi / dpr) / 25.4;
 }
 
@@ -1689,9 +1689,20 @@ function wireEvents() {
       const diag = Number(presetBtn.dataset.screenDiag);
       const dpr = window.devicePixelRatio || 1;
       const ppi = Math.hypot(1920, 1080) / diag;
+      $('#pt-custom-diag').value = String(diag);
       setPxPerMm((ppi / dpr) / 25.4);
     });
   }
+
+  $('#pt-custom-diag').addEventListener('change', (e) => {
+    const diag = Number.parseFloat(e.target.value);
+    if (!Number.isFinite(diag) || diag < 8 || diag > 65) return;
+    const dpr = window.devicePixelRatio || 1;
+    const resW = window.screen?.width ? window.screen.width * dpr : 1920;
+    const resH = window.screen?.height ? window.screen.height * dpr : 1080;
+    const ppi = Math.hypot(resW, resH) / diag;
+    setPxPerMm((ppi / dpr) / 25.4);
+  });
 
   $('#pt-gauge-list').addEventListener('click', (e) => {
     const pick = e.target.closest('[data-pick-pt]');
