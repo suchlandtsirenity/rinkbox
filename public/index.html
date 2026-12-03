@@ -438,6 +438,8 @@
             <button type="button" class="layout-btn is-active" data-layout-mode="table" aria-pressed="true" title="Ledger table view">Table</button>
             <button type="button" class="layout-btn" data-layout-mode="grid" aria-pressed="false" title="Visual card gallery">Gallery</button>
             <button type="button" class="layout-btn" data-layout-mode="filmstrip" aria-pressed="false" title="Horizontal showcase with info dock at the bottom">Showcase</button>
+            <button type="button" class="layout-btn" data-layout-mode="shelf" aria-pressed="false" title="Cards grouped visually by Box / Binder shelf">By Box</button>
+            <button type="button" class="layout-btn" data-layout-mode="compact" aria-pressed="false" title="Ultra-dense 1-line checklist view">Compact</button>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-gallery-color-sort" aria-pressed="false" title="Sort Gallery cards by dominant photo color hue (Rainbow Sort)">🌈 Rainbow Sort</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-edit-visible-lines" hidden>Edit Visible Lines...</button>
@@ -528,6 +530,12 @@
         </div>
         <div id="filmstrip-info" class="filmstrip-info"></div>
       </div>
+
+      <!-- Grouped By-Box Shelf View -->
+      <div id="cards-shelf-view" class="cards-shelf-view" hidden aria-label="Cards grouped by box or binder"></div>
+
+      <!-- Ultra-Dense Compact Checklist View -->
+      <div id="cards-compact-view" class="cards-compact-view" hidden aria-label="Compact card checklist"></div>
     </section>
 
     <!-- Sets & Checklists Panel -->

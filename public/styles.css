@@ -5217,3 +5217,287 @@ dialog.app-dialog {
     transform: none;
   }
 }
+
+
+/* ==========================================================================
+   5 Additional Style Systems (Jumbotron, Curator Museum, Allure Prism,
+   Tactile Card Mat, Swiss Checklist) + By-Box Shelf & Compact Layouts
+   ========================================================================== */
+
+/* 6. Jumbotron / Arena Night (Broadcast Scoreboard Energy) */
+:root[data-style="rinkside"] {
+  --font-display: 'Impact', 'Arial Narrow', 'Franklin Gothic Medium', system-ui, sans-serif;
+  --radius: 6px;
+  --radius-sm: 4px;
+}
+:root[data-style="rinkside"] .app-header {
+  border-block-end: 3px solid var(--accent);
+}
+:root[data-style="rinkside"] .brand-title,
+:root[data-style="rinkside"] h2,
+:root[data-style="rinkside"] h3 {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+:root[data-style="rinkside"] .stat-pill {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--accent);
+}
+:root[data-style="rinkside"] .stat-pill dt {
+  color: color-mix(in oklab, var(--bg) 72%, var(--accent));
+}
+:root[data-style="rinkside"] .stat-pill dd {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+:root[data-quirks="1"][data-style="rinkside"] .binder-tile {
+  border-block-end: 4px solid var(--accent);
+}
+
+/* 7. Curator Museum (Editorial Luxury Gallery) */
+:root[data-style="museum"] {
+  --font-display: Georgia, 'Iowan Old Style', 'Palatino Linotype', serif;
+  --radius: 2px;
+  --radius-sm: 2px;
+}
+:root[data-style="museum"] .app-header {
+  background: var(--bg);
+  border-block-end: 1px solid var(--border);
+}
+:root[data-style="museum"] .intake-card,
+:root[data-style="museum"] .table-wrapper,
+:root[data-style="museum"] .pc-card-panel,
+:root[data-style="museum"] .set-card {
+  border-color: color-mix(in oklab, var(--border) 65%, transparent);
+  background: var(--surface);
+}
+:root[data-style="museum"] .binder-tile {
+  padding: 1rem;
+  border-color: color-mix(in oklab, var(--border) 70%, transparent);
+}
+:root[data-quirks="1"][data-style="museum"] .binder-tile .player-name {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  letter-spacing: 0.01em;
+}
+
+/* 8. Allure Prism (Iridescent Chrome & Refractor Rim Light) */
+:root[data-style="cyberprism"] {
+  --radius: 14px;
+  --radius-sm: 10px;
+}
+:root[data-style="cyberprism"] body {
+  background-image:
+    radial-gradient(ellipse at 12% 0%, color-mix(in oklab, var(--accent) 16%, transparent) 0%, transparent 48%),
+    radial-gradient(ellipse at 88% 12%, color-mix(in oklab, #ec4899 13%, transparent) 0%, transparent 45%),
+    radial-gradient(ellipse at 50% 100%, color-mix(in oklab, #06b6d4 11%, transparent) 0%, transparent 50%);
+  background-attachment: fixed;
+}
+:root[data-style="cyberprism"] .intake-card,
+:root[data-style="cyberprism"] .binder-tile,
+:root[data-style="cyberprism"] .pc-card-panel,
+:root[data-style="cyberprism"] .set-card,
+:root[data-style="cyberprism"] .box-shelf-group {
+  border: 1px solid color-mix(in oklab, var(--accent) 42%, var(--border));
+  box-shadow: inset 0 1px 0 color-mix(in oklab, #ffffff 35%, transparent);
+}
+:root[data-style="cyberprism"] .btn,
+:root[data-style="cyberprism"] .filter-pill {
+  border-radius: 999px;
+}
+:root[data-quirks="1"][data-style="cyberprism"] .binder-tile {
+  background-image: linear-gradient(
+    125deg,
+    color-mix(in oklab, var(--accent) 10%, transparent) 0%,
+    transparent 35%,
+    color-mix(in oklab, #06b6d4 10%, transparent) 62%,
+    color-mix(in oklab, #ec4899 9%, transparent) 100%
+  );
+}
+
+/* 9. Tactile Card Mat (Warm Hobby Desk & Recessed Wells) */
+:root[data-style="desk"] {
+  --radius: 12px;
+  --radius-sm: 8px;
+}
+:root[data-style="desk"] body {
+  background-image: radial-gradient(color-mix(in oklab, var(--border-strong) 35%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+:root[data-style="desk"] .intake-card,
+:root[data-style="desk"] .pc-card-panel,
+:root[data-style="desk"] .box-shelf-group {
+  border: 2px dashed color-mix(in oklab, var(--border-strong) 72%, transparent);
+}
+:root[data-style="desk"] input,
+:root[data-style="desk"] select,
+:root[data-style="desk"] textarea {
+  background: var(--surface-subtle);
+  box-shadow: inset 0 1px 3px color-mix(in oklab, #000 10%, transparent);
+}
+
+/* 10. Swiss Checklist (Razor-Sharp Modernist Grid) */
+:root[data-style="swiss"] {
+  --radius: 0px;
+  --radius-sm: 0px;
+}
+:root[data-style="swiss"] .app-header {
+  border-block-end: 2px solid var(--text);
+}
+:root[data-style="swiss"] .intake-card,
+:root[data-style="swiss"] .table-wrapper,
+:root[data-style="swiss"] .pc-card-panel,
+:root[data-style="swiss"] .set-card,
+:root[data-style="swiss"] .binder-tile,
+:root[data-style="swiss"] .box-shelf-group {
+  border: 1px solid var(--text);
+  border-radius: 0;
+}
+:root[data-style="swiss"] .brand-title,
+:root[data-style="swiss"] h2 {
+  font-weight: 900;
+  letter-spacing: -0.03em;
+}
+:root[data-style="swiss"] .btn,
+:root[data-style="swiss"] .filter-pill,
+:root[data-style="swiss"] .badge {
+  border-radius: 0;
+}
+
+/* ==========================================================================
+   By-Box Shelf View & Ultra-Dense Compact Checklist View
+   ========================================================================== */
+.cards-shelf-view {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.box-shelf-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.box-shelf-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding-block-end: 0.45rem;
+  border-block-end: 1px solid var(--border);
+}
+.box-shelf-head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+}
+
+.box-shelf-strip {
+  display: flex;
+  gap: 0.65rem;
+  overflow-x: auto;
+  padding-block-end: 0.35rem;
+  scroll-snap-type: x proximity;
+}
+
+.shelf-card {
+  flex: 0 0 164px;
+  scroll-snap-align: start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  padding: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.shelf-card-img {
+  inline-size: 100%;
+  aspect-ratio: 5 / 7;
+  max-block-size: 170px;
+  object-fit: cover;
+  border-radius: calc(var(--radius-sm) * 0.7);
+}
+
+.shelf-card-art {
+  inline-size: 100%;
+  block-size: 130px;
+  border-radius: calc(var(--radius-sm) * 0.7);
+  background: var(--surface);
+  border: 1px dashed var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.shelf-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  font-size: 0.78rem;
+}
+.shelf-card-info strong,
+.shelf-card-info > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shelf-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  margin-block-start: 0.2rem;
+}
+
+/* Compact 1-Line Checklist View */
+.cards-compact-view {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.compact-row {
+  display: grid;
+  grid-template-columns: 62px minmax(130px, 1.3fr) minmax(150px, 1.8fr) auto minmax(100px, 0.9fr) minmax(85px, 0.8fr) auto auto;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.36rem 0.75rem;
+  border-block-end: 1px solid var(--border);
+  font-size: 0.82rem;
+}
+.compact-row:last-child { border-block-end: none; }
+.compact-row:hover { background: var(--surface-hover); }
+
+.compact-player,
+.compact-set,
+.compact-prot,
+.compact-loc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 820px) {
+  .compact-row {
+    grid-template-columns: 54px 1fr auto auto auto;
+  }
+  .compact-set,
+  .compact-prot,
+  .compact-loc {
+    display: none;
+  }
+}

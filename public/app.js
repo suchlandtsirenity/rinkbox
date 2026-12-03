@@ -183,10 +183,15 @@ function setupDialogs() {
 // --- Themes, Style Systems, TokenForge & Scroll-State Header ---
 const STYLE_SYSTEMS = [
   { id: 'ledger', name: 'Rink Ledger', desc: 'Clean modern card desk & crisp tables', preview: 'A' },
-  { id: 'brutalist', name: '90s Card Shop', desc: 'Bold ink borders, hard offset shadows & punchy labels', preview: '90s' },
   { id: 'glass', name: 'Arena Glass', desc: 'Frosted translucent panes, soft glow & ambient depth', preview: '✦' },
-  { id: 'vintage', name: 'Vintage Binder', desc: 'Classic serif headings, double-rule frames & warm paper', preview: 'Vf' },
-  { id: 'terminal', name: 'Pro Grader', desc: 'Monospace slab spec sheet, sharp corners & subtle grid', preview: '>_'}
+  { id: 'cyberprism', name: 'Allure Prism', desc: 'Iridescent chrome bevels, refractor rim light & glossy pills', preview: '◈' },
+  { id: 'rinkside', name: 'Jumbotron', desc: 'Arena scoreboard headers, LED stat counters & rink-board trim', preview: 'LIVE' },
+  { id: 'museum', name: 'Curator Museum', desc: 'Editorial serif headings, gallery whitespace & placard labels', preview: 'Mu' },
+  { id: 'brutalist', name: '90s Card Shop', desc: 'Bold ink borders, hard offset shadows & retro sticker tags', preview: '90s' },
+  { id: 'vintage', name: 'Vintage Binder', desc: 'Classic heritage serif, double-rule frames & 3-ring binder edge', preview: 'Vf' },
+  { id: 'desk', name: 'Tactile Card Mat', desc: 'Warm cutting-mat feel, recessed wells & stitched borders', preview: 'Mat' },
+  { id: 'terminal', name: 'Pro Grader', desc: 'Monospace slab spec sheet, sharp corners & subtle grid', preview: '>_' },
+  { id: 'swiss', name: 'Swiss Checklist', desc: 'Razor-sharp 0px grid, bold grotesk weight & stark index rules', preview: 'CH' }
 ];
 
 const UI_THEMES = [
@@ -392,6 +397,8 @@ function applyUiPrefs() {
     $('#table-wrapper').hidden = uiPrefs.layout !== 'table';
     $('#cards-grid-view').hidden = uiPrefs.layout !== 'grid';
     $('#cards-filmstrip-view').hidden = uiPrefs.layout !== 'filmstrip';
+    if ($('#cards-shelf-view')) $('#cards-shelf-view').hidden = uiPrefs.layout !== 'shelf';
+    if ($('#cards-compact-view')) $('#cards-compact-view').hidden = uiPrefs.layout !== 'compact';
   }
 
   syncColorPickersToComputed();
@@ -734,6 +741,8 @@ function setupThemeControl() {
       applyUiPrefs();
       if (uiPrefs.layout === 'grid') renderBinderGrid(state.cards);
       else if (uiPrefs.layout === 'filmstrip') renderFilmstripView(state.cards);
+      else if (uiPrefs.layout === 'shelf') renderShelfView(state.cards);
+      else if (uiPrefs.layout === 'compact') renderCompactView(state.cards);
     });
   }
 
@@ -1496,6 +1505,14 @@ function renderTable(data) {
     $('#cards-grid-view').hidden = true;
     $('#cards-grid-view').innerHTML = '';
     $('#cards-filmstrip-view').hidden = true;
+    if ($('#cards-shelf-view')) {
+      $('#cards-shelf-view').hidden = true;
+      $('#cards-shelf-view').innerHTML = '';
+    }
+    if ($('#cards-compact-view')) {
+      $('#cards-compact-view').hidden = true;
+      $('#cards-compact-view').innerHTML = '';
+    }
     empty.hidden = false;
     const totalOwned = state.summary?.stats.unique_cards || 0;
     if (totalOwned === 0) {
@@ -1519,6 +1536,8 @@ function renderTable(data) {
   wrapper.hidden = uiPrefs.layout !== 'table';
   $('#cards-grid-view').hidden = uiPrefs.layout !== 'grid';
   $('#cards-filmstrip-view').hidden = uiPrefs.layout !== 'filmstrip';
+  if ($('#cards-shelf-view')) $('#cards-shelf-view').hidden = uiPrefs.layout !== 'shelf';
+  if ($('#cards-compact-view')) $('#cards-compact-view').hidden = uiPrefs.layout !== 'compact';
 
   const frag = document.createDocumentFragment();
   data.items.forEach((card, i) => frag.appendChild(buildCardRow(card, i)));
@@ -1527,6 +1546,8 @@ function renderTable(data) {
 
   if (uiPrefs.layout === 'grid') renderBinderGrid(data.items);
   else if (uiPrefs.layout === 'filmstrip') renderFilmstripView(data.items);
+  else if (uiPrefs.layout === 'shelf') renderShelfView(data.items);
+  else if (uiPrefs.layout === 'compact') renderCompactView(data.items);
 
   for (const th of $$('#cards-table thead th')) th.removeAttribute('aria-sort');
   $('#select-all-visible').checked = false;
@@ -1648,6 +1669,85 @@ function renderBinderGrid(items) {
     return;
   }
   renderBinderGridItems(grid, items);
+}
+
+function renderShelfView(items) {
+  const container = $('#cards-shelf-view');
+  if (!container) return;
+  const groups = new Map();
+  for (const c of items) {
+    const key = c.location || 'Unassigned / Loose';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(c);
+  }
+  const sortedGroups = [...groups.entries()].sort((a, b) => {
+    if (a[0] === 'Unassigned / Loose') return 1;
+    if (b[0] === 'Unassigned / Loose') return -1;
+    return collator.compare(a[0], b[0]);
+  });
+
+  container.innerHTML = sortedGroups
+    .map(([loc, cards]) => {
+      const totalQty = cards.reduce((sum, c) => sum + (c.qty || 1), 0);
+      const extras = cards.reduce((sum, c) => sum + Math.max(0, (c.qty || 1) - 1), 0);
+      return `
+        <section class="box-shelf-group">
+          <div class="box-shelf-head">
+            <h3>${escapeHtml(loc)}</h3>
+            <div class="set-badges">
+              <span class="badge badge-neutral">${cards.length} unique · ${totalQty} total</span>
+              ${extras > 0 ? `<span class="badge badge-dupe">+${extras} dupes</span>` : ''}
+            </div>
+          </div>
+          <div class="box-shelf-strip">
+            ${cards
+              .map((c) => {
+                const thumb = c.photo_front
+                  ? `<img src="/photos/${encodeURIComponent(c.photo_front)}" alt="${escapeHtml(c.player)}" class="shelf-card-img" loading="lazy">`
+                  : `<div class="shelf-card-art"><strong>${c.card_number ? '#' + escapeHtml(c.card_number) : '★'}</strong><span>${escapeHtml(c.team || c.season || '')}</span></div>`;
+                return `
+                  <article class="shelf-card">
+                    ${thumb}
+                    <div class="shelf-card-info">
+                      <strong title="${escapeHtml(c.player)}">${escapeHtml(c.player)}</strong>
+                      <span class="muted">${escapeHtml([c.season, c.set_name, c.card_number ? '#' + c.card_number : ''].filter(Boolean).join(' · '))}</span>
+                      <div class="shelf-card-foot">
+                        <span class="pt-pill">${c.thickness_pt || 35}pt</span>
+                        <span class="badge ${c.qty > 1 ? 'badge-dupe' : 'badge-neutral'}">×${c.qty}</span>
+                        <button type="button" class="btn btn-ghost btn-xs" data-edit-id="${c.id}">Edit</button>
+                      </div>
+                    </div>
+                  </article>
+                `;
+              })
+              .join('')}
+          </div>
+        </section>
+      `;
+    })
+    .join('');
+}
+
+function renderCompactView(items) {
+  const container = $('#cards-compact-view');
+  if (!container) return;
+  container.innerHTML = items
+    .map((c) => {
+      const extras = Math.max(0, (c.qty || 1) - 1);
+      return `
+        <div class="compact-row">
+          <span class="card-num-mono compact-num">${c.card_number ? '#' + escapeHtml(c.card_number) : '—'}</span>
+          <strong class="compact-player" title="${escapeHtml(c.player)}">${escapeHtml(c.player)}</strong>
+          <span class="compact-set muted">${escapeHtml([c.season, c.set_name, c.variant && c.variant !== 'Base' ? `(${c.variant})` : ''].filter(Boolean).join(' · '))}</span>
+          <span class="pt-pill">${c.thickness_pt || 35}pt</span>
+          <span class="compact-prot muted">${escapeHtml(c.protection || 'Inner Sleeve')}</span>
+          <span class="compact-loc muted">${escapeHtml(c.location || '—')}</span>
+          <span class="badge ${extras > 0 ? 'badge-dupe' : 'badge-neutral'}">×${c.qty}</span>
+          <button type="button" class="btn btn-ghost btn-xs" data-edit-id="${c.id}">Edit</button>
+        </div>
+      `;
+    })
+    .join('');
 }
 
 function renderFilmstripView(items) {
@@ -3424,6 +3524,8 @@ function wireEvents() {
   $('#cards-tbody').addEventListener('click', handleCardActionClick);
   $('#cards-grid-view').addEventListener('click', handleCardActionClick);
   $('#filmstrip-info').addEventListener('click', handleCardActionClick);
+  $('#cards-shelf-view')?.addEventListener('click', handleCardActionClick);
+  $('#cards-compact-view')?.addEventListener('click', handleCardActionClick);
 
   // Horizontal Showcase navigation
   const selectFilmstripIndex = (idx) => {
