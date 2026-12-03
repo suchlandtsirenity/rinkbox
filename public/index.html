@@ -79,35 +79,36 @@
         </button>
         <details class="header-menu" id="header-tools-menu">
           <summary class="btn btn-primary" aria-haspopup="menu">Tools &amp; Settings ▾</summary>
-          <div class="header-menu-panel" role="menu">
-            <div class="menu-group-label">Quick Discovery &amp; Triage</div>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-ask">Ask My Collection (Natural Search)</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-rapid-check">Rapid &ldquo;Do I Have This?&rdquo; Checker</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-triage">Sorting Tray Triage Queue</button>
-            <div class="menu-divider"></div>
-            <div class="menu-group-label">Showcase &amp; Trade</div>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-curated">Grail Display Shelf &amp; Card Roster</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-timeline">PC Career Museum Timeline</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-want-matcher">Match Partner&rsquo;s Want List</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-wrapped">Stats &amp; Binder Roulette <kbd>R</kbd></button>
-            <div class="menu-divider"></div>
-            <div class="menu-group-label">Scanners &amp; Intake</div>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-ai-scanner">AI Photo-to-Card Scanner</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-batch-scan">Batch Flat-Lay Photo Scanner (AI)</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-quicksnap">Quick-Snap Camera &amp; Crop</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-rip-logger">Box Break / Rip Logger</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-checklists">Master Checklist Importer</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-inspector">Spot the Difference (Compare 2)</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-bulk">Bulk Paste Stack</button>
-            <div class="menu-divider"></div>
-            <div class="menu-group-label">Card &amp; Sleeve Setup</div>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-pt-gauge">pt Thickness Gauge Visualizer</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-rules">Base Defaults &amp; Auto-Sleeve Rules</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-fields">Manage Field Values</button>
-            <div class="menu-divider"></div>
-            <div class="menu-group-label">Appearance &amp; Export</div>
-            <a class="menu-item" role="menuitem" href="/api/export/pocket-html" download>Export Card Show Pocket (.html)</a>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-tools">Themes, Style Systems &amp; Backup</button>
+          <div class="header-menu-panel header-menu-grid" role="menu">
+            <div class="menu-col">
+              <div class="menu-group-label">Discover &amp; Triage</div>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-ask">Ask My Collection</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-rapid-check">Rapid &ldquo;Do I Have This?&rdquo;</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-triage">Sorting Tray Triage</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-inspector">Spot the Difference (2 Cards)</button>
+              <div class="menu-divider"></div>
+              <div class="menu-group-label">Scanners &amp; Intake</div>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-ai-scanner">AI Photo Scanner</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-batch-scan">Batch Flat-Lay Scanner (AI)</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-quicksnap">Quick-Snap Camera &amp; Crop</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-rip-logger">Box Break / Rip Logger</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-checklists">Master Checklist Importer</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-bulk">Bulk Paste Stack</button>
+            </div>
+            <div class="menu-col">
+              <div class="menu-group-label">Showcase &amp; Trade</div>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-curated">Grail Shelf &amp; Card Roster</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-timeline">PC Career Timeline</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-want-matcher">Match Partner&rsquo;s Wants</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-wrapped">Stats &amp; Roulette <kbd>R</kbd></button>
+              <div class="menu-divider"></div>
+              <div class="menu-group-label">Setup &amp; Export</div>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-pt-gauge">pt Thickness Gauge</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-rules">Defaults &amp; Sleeve Rules</button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-fields">Manage Field Values</button>
+              <a class="menu-item" role="menuitem" href="/api/export/pocket-html" download>Card Show Pocket (.html)</a>
+              <button type="button" class="menu-item" role="menuitem" id="btn-open-tools">Themes, Styles &amp; Backup</button>
+            </div>
           </div>
         </details>
       </div>
@@ -1351,13 +1352,13 @@
     </div>
     <div class="dialog-body tools-sections">
       <section class="tools-section">
-        <h3>1. Style System (Layout, Typography, Borders &amp; Vibe)</h3>
-        <p class="muted">Swap the entire visual design system independently of your color palette.</p>
+        <h3>Style System</h3>
+        <p class="muted">Swap layout, typography, borders, and surface feel independently of your color palette.</p>
         <div id="style-system-grid" class="theme-swatch-grid" role="radiogroup" aria-label="Style system"></div>
       </section>
 
       <section class="tools-section">
-        <h3>2. Color Scheme Palette (Independent of Style System)</h3>
+        <h3>Color Palette</h3>
         <p class="muted">Pick a palette, tweak any color directly below, or import/export with <strong>Token Forge</strong>.</p>
         <div id="theme-swatch-grid" class="theme-swatch-grid" role="radiogroup" aria-label="Color theme palette"></div>
 
@@ -1397,7 +1398,7 @@
       </section>
 
       <section class="tools-section">
-        <h3>3. Mode, Density &amp; Corners</h3>
+        <h3>Mode, Density &amp; Corners</h3>
         <div class="prefs-row">
           <div class="pref-group">
             <span class="pref-label">Color Scheme</span>
