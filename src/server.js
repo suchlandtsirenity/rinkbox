@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCardStore, buildFingerprint, sanitizeCardInput } from './db.js';
 import { parseQuickLines, cardsToCsv, parseCsv } from './parser.js';
-import { getAiStatus, scanCardPhoto } from './gemini-scanner.js';
+import { getAiStatus, scanCardPhoto, scanBatchFlatLay } from './gemini-scanner.js';
 import { parseChecklistText } from './checklist-parser.js';
+import { buildPocketHtml } from './pocket-export.js';
 import { SAMPLE_CARDS } from './sample-data.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -413,6 +414,46 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
         });
       }
 
+      if (pathname === '/api/ai/scan-batch' && method === 'POST') {
+        const body = await readJson(req);
+        const result = await scanBatchFlatLay(body.dataUrl || body.image || '');
+        const cards = result.cards.map((c) => ({
+          ...c,
+          matches: store.findMatches(c)
+        }));
+        return sendJson(res, 200, {
+          cards,
+          model: result.model
+        });
+      }
+
+      if (pathname === '/api/ask' && method === 'POST') {
+        const body = await readJson(req);
+        return sendJson(res, 200, store.askCollection(body.question || ''));
+      }
+
+      if (pathname === '/api/triage' && method === 'GET') {
+        const includeIncomplete =
+          searchParams.get('includeIncomplete') === '1' ||
+          searchParams.get('includeIncomplete') === 'true';
+        return sendJson(res, 200, store.getTriageQueue({ includeIncomplete }));
+      }
+
+      if (pathname === '/api/showcase-curated') {
+        if (method === 'GET') {
+          return sendJson(res, 200, store.getCuratedShowcase());
+        }
+        if (method === 'PUT') {
+          const body = await readJson(req);
+          return sendJson(res, 200, store.saveCuratedShowcase(body || {}));
+        }
+      }
+
+      if (pathname === '/api/career-timeline' && method === 'GET') {
+        const player = searchParams.get('player') || '';
+        return sendJson(res, 200, store.getCareerTimeline(player));
+      }
+
       if (pathname === '/api/backups' && method === 'GET') {
         return sendJson(res, 200, { backups: backupManager.listSnapshots() });
       }
@@ -505,6 +546,14 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
         const session = store.saveTradeSession(body);
         if (!session) return sendError(res, 404, 'Trade session not found.');
         return sendJson(res, body.id ? 200 : 201, { session });
+      }
+
+      if (pathname === '/api/trades/match-wants' && method === 'POST') {
+        const body = await readJson(req);
+        const result = store.matchTradeWants(body.text || '', {
+          includeAllOwned: Boolean(body.includeAllOwned)
+        });
+        return sendJson(res, 200, result);
       }
 
       const tradeCompleteMatch = pathname.match(/^\/api\/trades\/(\d+)\/complete$/);
@@ -639,6 +688,29 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
         return sendJson(res, 200, { history: store.getCardHistory(id) });
       }
 
+      const valueHistoryMatch = pathname.match(/^\/api\/cards\/(\d+)\/value-history$/);
+      if (valueHistoryMatch) {
+        const id = Number(valueHistoryMatch[1]);
+        if (method === 'GET') {
+          return sendJson(res, 200, { history: store.getCardValueHistory(id) });
+        }
+        if (method === 'POST') {
+          const body = await readJson(req);
+          const result = store.addCardValuePoint(id, body || {});
+          if (!result) return sendError(res, 404, 'Card not found.');
+          return sendJson(res, 201, result);
+        }
+      }
+
+      const triageDoneMatch = pathname.match(/^\/api\/cards\/(\d+)\/triage-done$/);
+      if (triageDoneMatch && method === 'POST') {
+        const id = Number(triageDoneMatch[1]);
+        const body = await readJson(req);
+        const card = store.completeTriage(id, body || {});
+        if (!card) return sendError(res, 404, 'Card not found.');
+        return sendJson(res, 200, { card });
+      }
+
       const statusMatch = pathname.match(/^\/api\/cards\/(\d+)\/status$/);
       if (statusMatch && method === 'POST') {
         const id = Number(statusMatch[1]);
@@ -761,6 +833,40 @@ export function createAppServer({ dbPath = DEFAULT_DB_PATH, photosDir = DEFAULT_
       if (pathname === '/api/sample' && method === 'POST') {
         const result = store.importCards(SAMPLE_CARDS, { mergeDupes: true });
         return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/api/export/pocket-html' && method === 'GET') {
+        const wantCards = store.listCards({ view: 'want', limit: 2000 }).items;
+        const incomingCards = store.listCards({ view: 'incoming', limit: 2000 }).items;
+        const rainbows = store.getRainbowsOverview().rainbows || [];
+        const missingRainbowSlots = [];
+        for (const rb of rainbows) {
+          for (const slot of rb.slots || []) {
+            if (slot.status === 'Missing') {
+              missingRainbowSlots.push({
+                player: rb.player,
+                season: rb.season,
+                set_name: rb.set_name,
+                card_number: rb.card_number,
+                parallel: slot.parallel
+              });
+            }
+          }
+        }
+        const supplyBuckets = store.getNeedsSupplies().buckets || [];
+        const html = buildPocketHtml({
+          wantCards,
+          incomingCards,
+          missingRainbowSlots,
+          supplyBuckets
+        });
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="rinkbox-card-show-pocket.html"',
+          'Cache-Control': 'no-store'
+        });
+        res.end(html);
+        return;
       }
 
       if (pathname === '/api/export/csv' && method === 'GET') {

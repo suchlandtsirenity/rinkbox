@@ -4404,3 +4404,636 @@ th[aria-sort="descending"] .sort-icon::before { content: "↓"; opacity: 1; colo
     opacity: 0 !important;
   }
 }
+
+/* ==========================================================================
+   RinkBox v4 Studio: Special Serials, Sparklines, Rapid Checker, Triage,
+   Grail Shelf, Card Roster Rink, Career Timeline, Want Matcher & Batch Scan
+   ========================================================================== */
+
+/* Special Serial Badges (1/1, Bookend, Jersey # Match) */
+.badge-serial-special {
+  background: linear-gradient(
+    120deg,
+    light-dark(#fef3c7, #4a3208),
+    light-dark(#fde68a, #5e3d0a) 55%,
+    light-dark(#fce7f3, #4a1936)
+  );
+  color: light-dark(#78350f, #fde68a);
+  border: 1px solid light-dark(#d97706, #f59e0b);
+  font-weight: 750;
+}
+
+#btn-gallery-color-sort.is-active {
+  background: linear-gradient(
+    120deg,
+    color-mix(in oklab, var(--accent) 22%, var(--surface)),
+    color-mix(in oklab, var(--dupe-border) 22%, var(--surface))
+  );
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* Value Check-In Sparkline (#ed-value-history-details) */
+.value-history-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding-block-start: 0.55rem;
+}
+.value-sparkline {
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.value-sparkline-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  margin-block-end: 0.35rem;
+}
+.value-delta {
+  font-weight: 700;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+}
+.value-delta.is-up {
+  background: var(--pc-bg);
+  color: var(--pc-text);
+}
+.value-delta.is-down {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.value-sparkline-svg {
+  display: block;
+  inline-size: 100%;
+  max-block-size: 88px;
+  overflow: visible;
+}
+.value-sparkline-svg .spark-area {
+  fill: color-mix(in oklab, var(--accent) 16%, transparent);
+}
+.value-sparkline-svg .spark-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.value-sparkline-svg .spark-dot {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.value-checkin-row {
+  display: grid;
+  grid-template-columns: 150px 1fr auto;
+  gap: 0.45rem;
+  align-items: center;
+}
+@media (max-width: 640px) {
+  .value-checkin-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Ask My Collection (#ask-dialog) */
+.ask-form {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.ask-form input {
+  flex: 1;
+}
+.ask-examples {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  margin-block: 0.6rem;
+}
+.ask-answer-box {
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in oklab, var(--accent) 40%, transparent);
+  font-weight: 600;
+  margin-block: 0.5rem;
+}
+.ask-results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-block-size: 360px;
+  overflow-y: auto;
+  margin-block-start: 0.5rem;
+}
+.ask-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  inline-size: 100%;
+}
+.ask-result-row:hover:not(.is-static) {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+.ask-result-row.is-static {
+  cursor: default;
+}
+.ask-result-main {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-inline-size: 0;
+}
+.ask-result-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.ask-result-right {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+/* Rapid "Do I Have This?" Banner (#rapid-check-dialog) */
+.rapid-banner {
+  margin-block: 0.85rem 0.5rem;
+  padding: 1.15rem 1.25rem;
+  border-radius: var(--radius);
+  border: 2px solid var(--border-strong);
+  background: var(--surface-subtle);
+  text-align: center;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.rapid-banner-status {
+  font-size: 1.3rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.rapid-banner-sub {
+  margin-block-start: 0.25rem;
+  font-size: 0.86rem;
+  opacity: 0.9;
+}
+.rapid-banner.is-owned {
+  background: var(--pc-bg);
+  border-color: light-dark(#16a34a, #4ade80);
+  color: var(--pc-text);
+}
+.rapid-banner.is-incoming {
+  background: var(--rookie-bg);
+  border-color: light-dark(#2563eb, #60a5fa);
+  color: var(--rookie-text);
+}
+.rapid-banner.is-want {
+  background: var(--dupe-bg);
+  border-color: var(--dupe-border);
+  color: var(--dupe-text);
+}
+.rapid-banner.is-new {
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface));
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* Sorting Tray Triage (#triage-dialog) */
+.triage-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-block-end: 0.75rem;
+}
+.triage-card {
+  padding: 0.95rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.triage-card-preview {
+  display: flex;
+  gap: 0.9rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.triage-photo {
+  inline-size: 86px;
+  block-size: 120px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+}
+.triage-photo-placeholder {
+  inline-size: 86px;
+  block-size: 120px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+.triage-card-info h3 {
+  margin: 0 0 0.2rem;
+}
+
+/* Grail Display Shelf & Card Roster (#curated-dialog) */
+.curated-toolbar {
+  display: flex;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  margin-block: 0.65rem;
+}
+.grail-shelf {
+  padding: 1rem;
+  border-radius: var(--radius);
+  border: 2px solid var(--border-strong);
+  transition: background 180ms ease, border-color 180ms ease;
+}
+.grail-shelf-heading {
+  text-align: center;
+  font-weight: 800;
+  font-size: 1.05rem;
+  margin-block-end: 0.75rem;
+  letter-spacing: 0.02em;
+}
+.grail-shelf[data-shelf-theme="wood"] {
+  background: linear-gradient(180deg, #432818 0%, #2b180d 100%);
+  border-color: #92400e;
+  color: #fef3c7;
+}
+.grail-shelf[data-shelf-theme="velvet"] {
+  background: radial-gradient(circle at top, #581c87, #240742 80%);
+  border-color: #a855f7;
+  color: #fae8ff;
+}
+.grail-shelf[data-shelf-theme="ice"] {
+  background: linear-gradient(180deg, light-dark(#e0f2fe, #0c2a3e), light-dark(#bae6fd, #081e2d));
+  border-color: light-dark(#0284c7, #38bdf8);
+  color: light-dark(#0c4a6e, #e0f2fe);
+}
+.grail-shelf[data-shelf-theme="acrylic"] {
+  background: linear-gradient(135deg, color-mix(in oklab, var(--surface) 88%, var(--accent)), var(--surface-subtle));
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.grail-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 0.7rem;
+}
+.grail-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in oklab, currentColor 22%, transparent);
+  background: color-mix(in oklab, var(--surface) 14%, transparent);
+}
+.grail-slot.is-empty {
+  min-block-size: 205px;
+  align-items: center;
+  justify-content: center;
+  border-style: dashed;
+  opacity: 0.65;
+}
+.grail-slot-frame {
+  aspect-ratio: 5 / 7;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.grail-slot-frame img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+.grail-slot-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.78rem;
+  text-align: center;
+  padding: 0.4rem;
+}
+.grail-slot-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  font-size: 0.76rem;
+  text-align: center;
+}
+.grail-slot-controls {
+  display: flex;
+  justify-content: center;
+  gap: 0.25rem;
+  margin-block-start: auto;
+}
+
+/* My Card Roster Hockey Rink (#roster-rink) */
+.roster-rink {
+  padding: 1rem;
+  border-radius: 22px;
+  border: 2.5px solid light-dark(#0284c7, #38bdf8);
+  background: linear-gradient(
+    180deg,
+    light-dark(#f0f9ff, #0b1e2d),
+    light-dark(#e0f2fe, #102a3f)
+  );
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+.rink-zone-label {
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: light-dark(#0369a1, #7dd3fc);
+}
+.rink-blue-line {
+  block-size: 4px;
+  border-radius: 999px;
+  background: light-dark(#0284c7, #38bdf8);
+  opacity: 0.55;
+}
+.rink-row {
+  display: grid;
+  gap: 0.75rem;
+  justify-content: center;
+}
+.rink-forwards {
+  grid-template-columns: repeat(3, minmax(0, 230px));
+}
+.rink-defense {
+  grid-template-columns: repeat(2, minmax(0, 230px));
+}
+.rink-goalie {
+  grid-template-columns: minmax(0, 230px);
+}
+@media (max-width: 720px) {
+  .rink-forwards,
+  .rink-defense {
+    grid-template-columns: 1fr;
+  }
+}
+.roster-pos-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  box-shadow: var(--shadow);
+}
+.roster-pos-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--accent);
+  text-transform: uppercase;
+  text-align: center;
+}
+.roster-pos-visual {
+  aspect-ratio: 5 / 7;
+  max-block-size: 165px;
+  margin-inline: auto;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+}
+.roster-pos-visual img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+.roster-pos-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 0.4rem;
+}
+.roster-pos-name {
+  text-align: center;
+  font-weight: 700;
+  font-size: 0.84rem;
+}
+.roster-pos-select {
+  font-size: 0.78rem;
+  min-block-size: 32px;
+  padding: 0.25rem 0.4rem;
+}
+
+/* PC Career Museum Timeline (#timeline-dialog) */
+.timeline-toolbar {
+  display: flex;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  margin-block-end: 0.85rem;
+}
+.timeline-track {
+  display: flex;
+  gap: 0.9rem;
+  overflow-x: auto;
+  padding-block-end: 0.65rem;
+  align-items: flex-start;
+  scroll-snap-type: x proximity;
+}
+.timeline-season-col {
+  flex: 0 0 245px;
+  scroll-snap-align: start;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.timeline-season-head h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+.timeline-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.timeline-card-btn {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  padding: 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.timeline-card-btn:hover {
+  border-color: var(--accent);
+}
+.timeline-card-img {
+  inline-size: 46px;
+  block-size: 64px;
+  object-fit: cover;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.timeline-card-placeholder {
+  inline-size: 46px;
+  block-size: 64px;
+  border-radius: 3px;
+  background: var(--surface-subtle);
+  border: 1px dashed var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  text-align: center;
+  flex-shrink: 0;
+}
+.timeline-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.78rem;
+  min-inline-size: 0;
+}
+
+/* Want-List Matcher (#want-matcher-dialog) */
+.wm-results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-block-start: 0.5rem;
+}
+.wm-summary {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.wm-matched-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-block-size: 260px;
+  overflow-y: auto;
+}
+.wm-match-group {
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.wm-want-line {
+  font-size: 0.82rem;
+}
+.wm-card-hit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+.wm-unmatched-list {
+  margin: 0.4rem 0 0;
+  padding-inline-start: 1.25rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+/* Batch Flat-Lay AI Scanner (#batch-scan-dialog) */
+.batch-crop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 0.75rem;
+  margin-block-start: 0.85rem;
+}
+.batch-crop-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+  padding: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.batch-crop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.batch-crop-img {
+  inline-size: 100%;
+  max-block-size: 185px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.12);
+}
+.batch-crop-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.batch-crop-fields input[type="text"],
+.batch-crop-fields input:not([type]) {
+  min-block-size: 32px;
+  padding: 0.28rem 0.45rem;
+  font-size: 0.8rem;
+}
+.batch-crop-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+}

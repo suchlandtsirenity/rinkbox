@@ -31,9 +31,11 @@ import {
 } from './tokenforge-bridge.js';
 import { initStudioModules } from './studio-modules.js';
 import { initAiAndExtra } from './ai-and-extra.js';
+import { initV4Studio } from './v4-studio.js';
 
 let studio = null;
 let aiExtra = null;
+let v4Studio = null;
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -1309,6 +1311,11 @@ function buildCardBadgesHtml(c) {
     tags.push(`<span class="badge badge-neutral">${escapeHtml(c.finish)}</span>`);
   }
   if (c.serial_number) tags.push(`<span class="badge badge-hit">${escapeHtml(c.serial_number)}</span>`);
+  if (Array.isArray(c.serial_badges) && c.serial_badges.length) {
+    for (const sb of c.serial_badges) {
+      tags.push(`<span class="badge badge-serial-special">★ ${escapeHtml(sb)}</span>`);
+    }
+  }
   if (c.graded) tags.push(`<span class="badge badge-neutral">${escapeHtml(c.graded)}</span>`);
   if (c.is_pc) tags.push('<span class="badge badge-pc">★ PC</span>');
   if (c.for_trade) tags.push('<span class="badge badge-trade">TRADE</span>');
@@ -1582,9 +1589,9 @@ function setupHoloTilt() {
   });
 }
 
-function renderBinderGrid(items) {
-  const grid = $('#cards-grid-view');
-  if (!grid) return;
+let galleryRenderSeq = 0;
+
+function renderBinderGridItems(grid, items) {
   grid.innerHTML = items
     .map((c, idx) => {
       const extras = Math.max(0, c.qty - 1);
@@ -1627,6 +1634,20 @@ function renderBinderGrid(items) {
       `;
     })
     .join('');
+}
+
+function renderBinderGrid(items) {
+  const grid = $('#cards-grid-view');
+  if (!grid) return;
+  const seq = ++galleryRenderSeq;
+  if (v4Studio?.isRainbowSortActive?.()) {
+    v4Studio.sortCardsByColor(items).then((sorted) => {
+      if (seq !== galleryRenderSeq) return;
+      renderBinderGridItems(grid, sorted);
+    });
+    return;
+  }
+  renderBinderGridItems(grid, items);
 }
 
 function renderFilmstripView(items) {
@@ -2760,6 +2781,7 @@ function populateAndShowEdit(c) {
   $('#ed-holder').value = c.holder || 'None';
   $('#ed-target-protection').value = c.target_protection || '';
   $('#ed-serial').value = c.serial_number || '';
+  if ($('#ed-jersey-number')) $('#ed-jersey-number').value = c.jersey_number || '';
   $('#ed-qty').value = c.qty || 1;
   $('#ed-condition').value = c.condition || 'NM-MT';
   $('#ed-graded').value = c.graded || '';
@@ -2787,6 +2809,7 @@ function populateAndShowEdit(c) {
   $('#ed-fav').checked = Boolean(c.is_fav);
   $('#ed-sentimental').checked = Boolean(c.is_sentimental);
   $('#ed-blah').checked = Boolean(c.is_blah);
+  if ($('#ed-needs-triage')) $('#ed-needs-triage').checked = Boolean(c.needs_triage);
   $('#btn-ed-split').hidden = (c.qty || 1) <= 1;
   if ($('#btn-ed-keep-best')) $('#btn-ed-keep-best').hidden = (c.qty || 1) <= 1;
 
@@ -2812,6 +2835,8 @@ function populateAndShowEdit(c) {
         histEl.innerHTML = '<span class="muted">Could not load history.</span>';
       });
   }
+
+  v4Studio?.loadValueHistory?.(c.id);
 
   $('#edit-dialog').showModal();
 }
@@ -3598,6 +3623,7 @@ function wireEvents() {
       holder: $('#ed-holder').value,
       target_protection: $('#ed-target-protection').value,
       serial_number: $('#ed-serial').value.trim(),
+      jersey_number: $('#ed-jersey-number') ? $('#ed-jersey-number').value.trim() : '',
       qty: Number.parseInt($('#ed-qty').value, 10) || 1,
       condition: $('#ed-condition').value,
       graded: $('#ed-graded').value.trim(),
@@ -3621,7 +3647,8 @@ function wireEvents() {
       for_trade: $('#ed-trade').checked ? 1 : 0,
       is_fav: $('#ed-fav').checked ? 1 : 0,
       is_sentimental: $('#ed-sentimental').checked ? 1 : 0,
-      is_blah: $('#ed-blah').checked ? 1 : 0
+      is_blah: $('#ed-blah').checked ? 1 : 0,
+      needs_triage: $('#ed-needs-triage')?.checked ? 1 : 0
     };
     try {
       await api(`/api/cards/${id}`, { method: 'PATCH', body: payload });
@@ -4049,6 +4076,30 @@ async function init() {
     openEditDialog,
     populateAndShowEdit,
     switchTab
+  });
+  v4Studio = initV4Studio({
+    api,
+    state,
+    $,
+    $$,
+    escapeHtml,
+    formatMoney,
+    showToast,
+    refreshAll,
+    openEditDialog,
+    getFieldList,
+    ensureGalleryLayout: () => {
+      if (uiPrefs.layout !== 'grid') {
+        uiPrefs.layout = 'grid';
+        saveUiPrefs();
+        applyUiPrefs();
+      }
+    },
+    rerenderGallery: async () => {
+      if (uiPrefs.layout === 'grid') {
+        renderBinderGrid(state.cards);
+      }
+    }
   });
   setupHoloTilt();
   await refreshAll();

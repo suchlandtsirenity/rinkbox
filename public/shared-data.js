@@ -750,3 +750,46 @@ export function generateSeasons(startYear = 1951, endYear = 2026) {
   }
   return seasons;
 }
+
+export function analyzeSerial(serialNumber, jerseyNumber) {
+  const raw = String(serialNumber ?? '').trim();
+  const match = raw.match(/^#?0*(\d+)\s*\/\s*0*(\d+)$/);
+  if (!match) {
+    return {
+      is_one_of_one: false,
+      is_bookend: false,
+      is_jersey_match: false,
+      badges: []
+    };
+  }
+  const num = Number.parseInt(match[1], 10);
+  const denom = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(num) || !Number.isFinite(denom) || num <= 0 || denom <= 0) {
+    return {
+      is_one_of_one: false,
+      is_bookend: false,
+      is_jersey_match: false,
+      badges: []
+    };
+  }
+
+  const is_one_of_one = num === 1 && denom === 1;
+  const is_bookend = !is_one_of_one && (num === 1 || num === denom);
+
+  const jRaw = String(jerseyNumber ?? '').trim();
+  const jMatch = jRaw.match(/^#?0*(\d+)$/);
+  const jNum = jMatch ? Number.parseInt(jMatch[1], 10) : null;
+  const is_jersey_match = jNum !== null && jNum > 0 && num === jNum;
+
+  const badges = [];
+  if (is_one_of_one) badges.push('1/1');
+  if (is_bookend) badges.push('Bookend');
+  if (is_jersey_match) badges.push(`Jersey #${jNum}`);
+
+  return {
+    is_one_of_one,
+    is_bookend,
+    is_jersey_match,
+    badges
+  };
+}

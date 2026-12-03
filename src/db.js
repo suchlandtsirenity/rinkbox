@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_SETTINGS,
   FIELD_LIST_META,
+  NHL_TEAMS,
+  analyzeSerial,
   evaluateProtectionRules,
   formatProtection,
   getMemberStockDefault,
@@ -13,6 +15,7 @@ import {
   parsePlayersList,
   parseTeamsList
 } from '../public/shared-data.js';
+import { parseChecklistText } from './checklist-parser.js';
 
 export function normalizeText(val) {
   return String(val ?? '').trim().replace(/\s+/g, ' ');
@@ -79,8 +82,14 @@ export function hydrateCardRow(row) {
   } catch {
     flaws = [];
   }
+  const jersey_number = row.jersey_number || '';
+  const serialAnalysis = analyzeSerial(row.serial_number, jersey_number);
   return {
     ...row,
+    jersey_number,
+    needs_triage: row.needs_triage ? 1 : 0,
+    serial_badges: serialAnalysis.badges,
+    is_special_serial: serialAnalysis.badges.length > 0,
     players,
     teams,
     flaws,
@@ -120,6 +129,8 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
   if (is_plate && !serial_number) {
     serial_number = '1/1';
   }
+  const jersey_number = normalizeText(raw.jersey_number).replace(/^#/, '');
+  const needs_triage = raw.needs_triage ? 1 : 0;
   const graded = normalizeText(raw.graded);
 
   const setMemory =
@@ -216,6 +227,8 @@ export function sanitizeCardInput(raw, settings = DEFAULT_SETTINGS, { isUpdate =
     card_format,
     variant,
     serial_number,
+    jersey_number,
+    needs_triage,
     qty,
     is_rookie: raw.is_rookie ? 1 : 0,
     is_auto: raw.is_auto ? 1 : 0,
@@ -321,6 +334,8 @@ export function createCardStore(dbPath) {
       card_format TEXT NOT NULL DEFAULT 'Single',
       variant TEXT NOT NULL DEFAULT 'Base',
       serial_number TEXT NOT NULL DEFAULT '',
+      jersey_number TEXT NOT NULL DEFAULT '',
+      needs_triage INTEGER NOT NULL DEFAULT 0,
       qty INTEGER NOT NULL DEFAULT 1 CHECK (qty >= 1),
       is_rookie INTEGER NOT NULL DEFAULT 0,
       is_auto INTEGER NOT NULL DEFAULT 0,
@@ -375,6 +390,14 @@ export function createCardStore(dbPath) {
       card_id INTEGER NOT NULL,
       summary TEXT NOT NULL,
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS card_value_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      card_id INTEGER NOT NULL,
+      value REAL NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      recorded_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS trade_sessions (
@@ -447,7 +470,9 @@ export function createCardStore(dbPath) {
     ['source', "TEXT NOT NULL DEFAULT ''"],
     ['binder_name', "TEXT NOT NULL DEFAULT ''"],
     ['binder_page', 'INTEGER'],
-    ['binder_slot', 'INTEGER']
+    ['binder_slot', 'INTEGER'],
+    ['jersey_number', "TEXT NOT NULL DEFAULT ''"],
+    ['needs_triage', 'INTEGER NOT NULL DEFAULT 0']
   ];
   for (const [col, def] of migrations) {
     if (!existingCols.has(col)) {
@@ -468,7 +493,9 @@ export function createCardStore(dbPath) {
     CREATE INDEX IF NOT EXISTS idx_cards_status ON cards(status);
     CREATE INDEX IF NOT EXISTS idx_cards_binder ON cards(binder_name, binder_page, binder_slot);
     CREATE INDEX IF NOT EXISTS idx_cards_updated ON cards(updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_cards_triage ON cards(needs_triage);
     CREATE INDEX IF NOT EXISTS idx_history_card ON card_history(card_id, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_value_history_card ON card_value_history(card_id, recorded_at ASC, id ASC);
   `);
 
   // Backfill set_family for any pre-existing rows
@@ -517,13 +544,53 @@ export function createCardStore(dbPath) {
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   );
 
+  const DEFAULT_GRAIL_SHELF = { theme: 'wood', title: 'My Grail Shelf', slots: [] };
+  const DEFAULT_CARD_ROSTER = {
+    name: 'My Card Roster',
+    slots: { LW: null, C: null, RW: null, LD: null, RD: null, G: null }
+  };
+
+  function sanitizeGrailShelf(raw, fallback = DEFAULT_GRAIL_SHELF) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const theme = normalizeText(src.theme) || fallback.theme || 'wood';
+    const title = normalizeText(src.title) || fallback.title || 'My Grail Shelf';
+    const rawSlots = Array.isArray(src.slots) ? src.slots : fallback.slots || [];
+    const slots = [
+      ...new Set(
+        rawSlots
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0)
+      )
+    ].slice(0, 12);
+    return { theme, title, slots };
+  }
+
+  function sanitizeCardRoster(raw, fallback = DEFAULT_CARD_ROSTER) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const name = normalizeText(src.name) || fallback.name || 'My Card Roster';
+    const rawSlots = src.slots && typeof src.slots === 'object' ? src.slots : fallback.slots || {};
+    const slots = {};
+    for (const pos of ['LW', 'C', 'RW', 'LD', 'RD', 'G']) {
+      const val = rawSlots[pos];
+      if (val === null || val === undefined || val === '') {
+        slots[pos] = null;
+      } else {
+        const n = Number(val);
+        slots[pos] = Number.isInteger(n) && n > 0 ? n : null;
+      }
+    }
+    return { name, slots };
+  }
+
   function getSettings() {
     const row = getSettingStmt.get('app_settings');
     if (!row) {
       return {
         ...structuredClone(DEFAULT_SETTINGS),
         smart_folders: [],
-        box_capacities: {}
+        box_capacities: {},
+        grail_shelf: structuredClone(DEFAULT_GRAIL_SHELF),
+        card_roster: structuredClone(DEFAULT_CARD_ROSTER)
       };
     }
     try {
@@ -554,6 +621,8 @@ export function createCardStore(dbPath) {
         box_codes: parsed.box_codes && typeof parsed.box_codes === 'object' ? parsed.box_codes : {},
         smart_folders: Array.isArray(parsed.smart_folders) ? parsed.smart_folders : [],
         box_capacities: parsed.box_capacities && typeof parsed.box_capacities === 'object' ? parsed.box_capacities : {},
+        grail_shelf: sanitizeGrailShelf(parsed.grail_shelf),
+        card_roster: sanitizeCardRoster(parsed.card_roster),
         set_stock_memory: {
           ...DEFAULT_SETTINGS.set_stock_memory,
           ...(parsed.set_stock_memory || {})
@@ -563,7 +632,9 @@ export function createCardStore(dbPath) {
       return {
         ...structuredClone(DEFAULT_SETTINGS),
         smart_folders: [],
-        box_capacities: {}
+        box_capacities: {},
+        grail_shelf: structuredClone(DEFAULT_GRAIL_SHELF),
+        card_roster: structuredClone(DEFAULT_CARD_ROSTER)
       };
     }
   }
@@ -620,6 +691,14 @@ export function createCardStore(dbPath) {
           : current.box_codes || {},
       smart_folders: Array.isArray(patch.smart_folders) ? patch.smart_folders : current.smart_folders || [],
       box_capacities: nextBoxCaps,
+      grail_shelf:
+        patch.grail_shelf && typeof patch.grail_shelf === 'object'
+          ? sanitizeGrailShelf(patch.grail_shelf, current.grail_shelf)
+          : current.grail_shelf || structuredClone(DEFAULT_GRAIL_SHELF),
+      card_roster:
+        patch.card_roster && typeof patch.card_roster === 'object'
+          ? sanitizeCardRoster(patch.card_roster, current.card_roster)
+          : current.card_roster || structuredClone(DEFAULT_CARD_ROSTER),
       set_stock_memory:
         patch.set_stock_memory && typeof patch.set_stock_memory === 'object'
           ? { ...current.set_stock_memory, ...patch.set_stock_memory }
@@ -868,11 +947,17 @@ export function createCardStore(dbPath) {
     getByFingerprint: db.prepare('SELECT * FROM cards WHERE fingerprint = ? LIMIT 1'),
     insertHistory: db.prepare('INSERT INTO card_history (card_id, summary, created_at) VALUES (?, ?, ?)'),
     getHistory: db.prepare('SELECT id, card_id, summary, created_at FROM card_history WHERE card_id = ? ORDER BY id DESC LIMIT 40'),
+    insertValueHistory: db.prepare(
+      'INSERT INTO card_value_history (card_id, value, note, recorded_at) VALUES (?, ?, ?, ?)'
+    ),
+    getValueHistory: db.prepare(
+      'SELECT id, card_id, value, note, recorded_at FROM card_value_history WHERE card_id = ? ORDER BY recorded_at ASC, id ASC'
+    ),
     insert: db.prepare(`
       INSERT INTO cards (
         fingerprint, season, set_name, set_family, subset, card_number, card_number_num,
         player, players_json, team, teams_json, card_format,
-        variant, serial_number, qty,
+        variant, serial_number, jersey_number, needs_triage, qty,
         is_rookie, is_auto, is_mem, is_insert, is_pc, for_trade,
         is_fav, is_sentimental, is_blah,
         is_plate, plate_color, material, finish, patch_type, sig_variation, thickness_pt,
@@ -884,7 +969,7 @@ export function createCardStore(dbPath) {
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
-        ?, ?, ?,
+        ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?,
@@ -902,7 +987,7 @@ export function createCardStore(dbPath) {
       UPDATE cards SET
         fingerprint = ?, season = ?, set_name = ?, set_family = ?, subset = ?, card_number = ?, card_number_num = ?,
         player = ?, players_json = ?, team = ?, teams_json = ?, card_format = ?,
-        variant = ?, serial_number = ?, qty = ?,
+        variant = ?, serial_number = ?, jersey_number = ?, needs_triage = ?, qty = ?,
         is_rookie = ?, is_auto = ?, is_mem = ?, is_insert = ?, is_pc = ?, for_trade = ?,
         is_fav = ?, is_sentimental = ?, is_blah = ?,
         is_plate = ?, plate_color = ?, material = ?, finish = ?, patch_type = ?, sig_variation = ?, thickness_pt = ?,
@@ -963,6 +1048,8 @@ export function createCardStore(dbPath) {
       clean.card_format,
       clean.variant,
       clean.serial_number,
+      clean.jersey_number,
+      clean.needs_triage,
       clean.qty,
       clean.is_rookie,
       clean.is_auto,
@@ -1058,6 +1145,8 @@ export function createCardStore(dbPath) {
       clean.card_format,
       clean.variant,
       clean.serial_number,
+      clean.jersey_number,
+      clean.needs_triage,
       clean.qty,
       clean.is_rookie,
       clean.is_auto,
@@ -1136,7 +1225,7 @@ export function createCardStore(dbPath) {
   function toggleCardFlags(id, patch = {}) {
     const existing = stmts.getById.get(Number(id));
     if (!existing) return null;
-    const allowed = ['is_fav', 'is_sentimental', 'is_blah', 'is_pc', 'for_trade'];
+    const allowed = ['is_fav', 'is_sentimental', 'is_blah', 'is_pc', 'for_trade', 'needs_triage'];
     const sets = [];
     const vals = [];
     for (const k of allowed) {
@@ -1305,6 +1394,8 @@ export function createCardStore(dbPath) {
       clean.card_format,
       clean.variant,
       clean.serial_number,
+      clean.jersey_number,
+      clean.needs_triage,
       clean.qty,
       clean.is_rookie,
       clean.is_auto,
@@ -1462,6 +1553,8 @@ export function createCardStore(dbPath) {
       where.push("status = 'Want'");
     } else if (view === 'grade_candidates') {
       where.push('grade_candidate = 1');
+    } else if (view === 'special_serials') {
+      where.push("serial_number != ''");
     }
 
     if (filters.status) {
@@ -1524,6 +1617,7 @@ export function createCardStore(dbPath) {
           OR lower(notes) LIKE ?
           OR lower(graded) LIKE ?
           OR lower(serial_number) LIKE ?
+          OR lower(jersey_number) LIKE ?
           OR lower(material) LIKE ?
           OR lower(finish) LIKE ?
           OR lower(patch_type) LIKE ?
@@ -1535,7 +1629,7 @@ export function createCardStore(dbPath) {
         )`);
         const like = `%${cleanTok}%`;
         params.push(
-          like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like
+          like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like, like
         );
       }
     }
@@ -1559,6 +1653,24 @@ export function createCardStore(dbPath) {
 
     const limit = Math.min(Math.max(Number.parseInt(filters.limit ?? 500, 10) || 500, 1), 2000);
     const offset = Math.max(Number.parseInt(filters.offset ?? 0, 10) || 0, 0);
+
+    if (view === 'special_serials') {
+      const allMatching = db
+        .prepare(`SELECT * FROM cards ${whereSql} ORDER BY ${sortCol} ${dir}, id DESC`)
+        .all(...params)
+        .map(hydrateCardRow)
+        .filter((c) => c.is_special_serial);
+      const total_qty = allMatching.reduce((sum, c) => sum + (c.qty || 1), 0);
+      const extras = allMatching.reduce((sum, c) => sum + Math.max(0, (c.qty || 1) - 1), 0);
+      return {
+        items: allMatching.slice(offset, offset + limit),
+        total: allMatching.length,
+        total_qty,
+        extras,
+        limit,
+        offset
+      };
+    }
 
     const totalRow = db
       .prepare(
@@ -2005,6 +2117,8 @@ export function createCardStore(dbPath) {
         if (patch.is_blah !== undefined) next.is_blah = patch.is_blah ? 1 : 0;
         if (patch.is_plate !== undefined) next.is_plate = patch.is_plate ? 1 : 0;
         if (patch.plate_color !== undefined) next.plate_color = patch.plate_color;
+        if (patch.jersey_number !== undefined) next.jersey_number = patch.jersey_number;
+        if (patch.needs_triage !== undefined) next.needs_triage = patch.needs_triage ? 1 : 0;
         if (patch.target_protection !== undefined) next.target_protection = patch.target_protection;
 
         if (patch.apply_auto_rules) {
@@ -2953,6 +3067,676 @@ export function createCardStore(dbPath) {
     return hydrateChecklistRow(existing);
   }
 
+  // --- Value Check-In Sparklines ---
+  function getCardValueHistory(cardId) {
+    return stmts.getValueHistory.all(Number(cardId));
+  }
+
+  function addCardValuePoint(cardId, { value, note = '', recorded_at = null } = {}) {
+    const existing = stmts.getById.get(Number(cardId));
+    if (!existing) return null;
+
+    const parsed = Number.parseFloat(String(value ?? '').replace(/[$,]/g, ''));
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      throw Object.assign(new Error('Valid non-negative numeric value is required.'), { status: 400 });
+    }
+    const rounded = Math.round(parsed * 100) / 100;
+    const cleanNote = normalizeText(note);
+    const now = new Date().toISOString();
+    const recordedAt = normalizeText(recorded_at) || now;
+
+    const info = stmts.insertValueHistory.run(existing.id, rounded, cleanNote, recordedAt);
+    const entryId = Number(info.lastInsertRowid);
+
+    db.prepare('UPDATE cards SET est_value = ?, updated_at = ? WHERE id = ?').run(rounded, now, existing.id);
+
+    const prevStr =
+      existing.est_value !== null && existing.est_value !== undefined
+        ? `$${Number(existing.est_value).toFixed(2)}`
+        : 'Unset';
+    addCardHistory(
+      existing.id,
+      `Value check-in: ${prevStr} → $${rounded.toFixed(2)}${cleanNote ? ` (${cleanNote})` : ''}`,
+      now
+    );
+
+    const entry = db
+      .prepare('SELECT id, card_id, value, note, recorded_at FROM card_value_history WHERE id = ?')
+      .get(entryId);
+    const history = getCardValueHistory(existing.id);
+    const card = hydrateCardRow(stmts.getById.get(existing.id));
+
+    return { entry, history, card };
+  }
+
+  // --- Sorting Tray Triage Queue ---
+  function getTriageQueue({ includeIncomplete = false } = {}) {
+    const sql = includeIncomplete
+      ? `SELECT * FROM cards
+         WHERE needs_triage = 1 OR (status = 'Owned' AND (location = '' OR photo_front = ''))
+         ORDER BY needs_triage DESC, updated_at DESC, id DESC`
+      : `SELECT * FROM cards
+         WHERE needs_triage = 1
+         ORDER BY updated_at DESC, id DESC`;
+    const items = db.prepare(sql).all().map(hydrateCardRow);
+    return { items };
+  }
+
+  function completeTriage(id, body = {}) {
+    const existing = stmts.getById.get(Number(id));
+    if (!existing) return null;
+
+    const patch = { needs_triage: 0 };
+    for (const key of ['sleeve', 'holder', 'location', 'binder_name', 'binder_page', 'binder_slot', 'notes']) {
+      if (body[key] !== undefined) {
+        patch[key] = body[key];
+      }
+    }
+
+    const updated = updateCard(existing.id, patch);
+    const now = new Date().toISOString();
+    const summaryParts = ['Triage complete'];
+    if (updated.protection) summaryParts.push(updated.protection);
+    if (updated.location) summaryParts.push(`in ${updated.location}`);
+    if (updated.binder_name) {
+      summaryParts.push(`Binder: ${updated.binder_name}${updated.binder_page ? ` Pg ${updated.binder_page}` : ''}`);
+    }
+    addCardHistory(existing.id, summaryParts.join(' · '), now);
+
+    return updated;
+  }
+
+  // --- Trade Want-List Matcher ---
+  function matchTradeWants(text, { includeAllOwned = false } = {}) {
+    const wants = parseChecklistText(text || '');
+    const poolSql = includeAllOwned
+      ? "SELECT * FROM cards WHERE status = 'Owned' ORDER BY updated_at DESC, id DESC"
+      : "SELECT * FROM cards WHERE status = 'Owned' AND (qty > 1 OR for_trade = 1) ORDER BY updated_at DESC, id DESC";
+    const pool = db.prepare(poolSql).all().map(hydrateCardRow);
+
+    const matched = [];
+    const unmatched = [];
+
+    for (const want of wants) {
+      const wSeason = normalizeKeyPart(want.season);
+      const wSet = normalizeKeyPart(want.set_name);
+      const wNum = normalizeKeyPart(normalizeCardNumber(want.card_number));
+      const wPlayer = normalizeKeyPart(want.player);
+      const wTeam = normalizeKeyPart(want.team);
+      const wVariant = normalizeKeyPart(want.variant || 'Base');
+      const wPlayerWords = wPlayer ? wPlayer.split(/\s+/).filter((w) => w.length >= 2) : [];
+
+      const hits = pool.filter((c) => {
+        if (wSeason && c.season && normalizeKeyPart(c.season) !== wSeason) return false;
+        if (wSet) {
+          const cSet = normalizeKeyPart(c.set_name);
+          const cFam = normalizeKeyPart(c.set_family);
+          const setOk =
+            (cSet && (cSet === wSet || cSet.includes(wSet) || wSet.includes(cSet))) ||
+            (cFam && (cFam === wSet || cFam.includes(wSet) || wSet.includes(cFam)));
+          if (!setOk) return false;
+        }
+        if (wNum) {
+          const cNum = normalizeKeyPart(normalizeCardNumber(c.card_number));
+          if (!cNum || cNum !== wNum) return false;
+        }
+        if (wPlayer) {
+          const cPlayer = normalizeKeyPart(c.player);
+          const cPlayers = (c.players || []).map(normalizeKeyPart);
+          const directMatch =
+            cPlayer === wPlayer ||
+            cPlayer.includes(wPlayer) ||
+            wPlayer.includes(cPlayer) ||
+            cPlayers.some((p) => p === wPlayer || p.includes(wPlayer) || wPlayer.includes(p));
+          const wordsMatch =
+            wPlayerWords.length > 0 && wPlayerWords.every((word) => cPlayer.includes(word));
+          if (!directMatch && !wordsMatch) return false;
+        } else if (wTeam) {
+          const cTeam = normalizeKeyPart(c.team);
+          const cTeams = (c.teams || []).map(normalizeKeyPart);
+          if (cTeam !== wTeam && !cTeams.includes(wTeam)) return false;
+        }
+
+        if (wVariant && wVariant !== 'base') {
+          const cVar = normalizeKeyPart(c.variant || 'Base');
+          const cSub = normalizeKeyPart(c.subset || '');
+          const variantOk =
+            cVar === wVariant ||
+            cSub === wVariant ||
+            cVar.includes(wVariant) ||
+            cSub.includes(wVariant) ||
+            (wVariant === 'young guns' && c.is_rookie && (cVar.includes('yg') || cSub.includes('young guns'))) ||
+            (wVariant === 'rookie' && c.is_rookie) ||
+            (wVariant === 'auto' && c.is_auto) ||
+            ((wVariant === 'patch' || wVariant === 'jersey') && c.is_mem) ||
+            (wVariant === 'printing plate' && c.is_plate);
+          if (!variantOk) return false;
+        }
+
+        return true;
+      });
+
+      if (hits.length) {
+        matched.push({ want, cards: hits });
+      } else {
+        unmatched.push(want);
+      }
+    }
+
+    let replyText = '';
+    if (!matched.length) {
+      replyText = "Checked my trade box — didn't find any matches for your want list right now.";
+    } else {
+      const lines = [
+        `Hey! I found ${matched.length} match${matched.length === 1 ? '' : 'es'} from your want list:`
+      ];
+      for (const m of matched) {
+        for (const c of m.cards) {
+          const desc = [
+            c.season,
+            c.set_name,
+            c.card_number ? `#${c.card_number}` : '',
+            c.player,
+            c.variant && c.variant !== 'Base' ? `(${c.variant})` : '',
+            c.serial_number ? `[${c.serial_number}]` : ''
+          ]
+            .filter(Boolean)
+            .join(' ');
+          const extras = Math.max(0, (c.qty || 1) - 1);
+          const qtyNote = extras > 0 ? `×${c.qty} (${extras} extra)` : c.for_trade ? 'FT' : `×${c.qty}`;
+          const locNote = c.location ? ` · ${c.location}` : '';
+          lines.push(`- ${desc} [${qtyNote}${locNote}]`);
+        }
+      }
+      lines.push('Let me know which ones you still need and we can work out a deal!');
+      replyText = lines.join('\n');
+    }
+
+    return { matched, unmatched, replyText };
+  }
+
+  // --- Grail Display Shelf & Card Roster Lineup ---
+  function getCuratedShowcase() {
+    const settings = getSettings();
+    const grail_shelf = sanitizeGrailShelf(settings.grail_shelf);
+    const card_roster = sanitizeCardRoster(settings.card_roster);
+
+    const idSet = new Set();
+    for (const id of grail_shelf.slots) {
+      if (Number.isInteger(id) && id > 0) idSet.add(id);
+    }
+    for (const id of Object.values(card_roster.slots)) {
+      if (Number.isInteger(id) && id > 0) idSet.add(id);
+    }
+
+    const cards = {};
+    for (const id of idSet) {
+      const row = stmts.getById.get(id);
+      if (row) {
+        cards[id] = hydrateCardRow(row);
+      }
+    }
+
+    return { grail_shelf, card_roster, cards };
+  }
+
+  function saveCuratedShowcase({ grail_shelf, card_roster } = {}) {
+    const patch = {};
+    if (grail_shelf && typeof grail_shelf === 'object') {
+      patch.grail_shelf = grail_shelf;
+    }
+    if (card_roster && typeof card_roster === 'object') {
+      patch.card_roster = card_roster;
+    }
+    if (Object.keys(patch).length) {
+      updateSettings(patch);
+    }
+    return getCuratedShowcase();
+  }
+
+  // --- Career Museum Timeline ---
+  function getCareerTimeline(playerName) {
+    const cleanName = normalizeText(playerName);
+    const needle = normalizeKeyPart(cleanName);
+    if (!needle) {
+      return { player: '', total: 0, seasons: [] };
+    }
+
+    const rows = db
+      .prepare(`
+        SELECT * FROM cards
+        WHERE lower(player) LIKE ? OR lower(players_json) LIKE ?
+        ORDER BY set_name ASC, COALESCE(card_number_num, 9999999), lower(card_number), lower(variant)
+      `)
+      .all(`%${needle}%`, `%${needle}%`)
+      .map(hydrateCardRow);
+
+    const bucketMap = new Map();
+    for (const c of rows) {
+      const seasonKey = c.season || 'Pre-NHL';
+      if (!bucketMap.has(seasonKey)) {
+        bucketMap.set(seasonKey, {
+          season: seasonKey,
+          teams: new Set(),
+          sig_variations: new Set(),
+          cards: []
+        });
+      }
+      const bucket = bucketMap.get(seasonKey);
+      for (const t of c.teams || (c.team ? [c.team] : [])) {
+        if (t) bucket.teams.add(t);
+      }
+      if (c.sig_variation) {
+        bucket.sig_variations.add(c.sig_variation);
+      }
+      bucket.cards.push(c);
+    }
+
+    const seasonSortKey = (s) => {
+      const str = String(s || '').trim();
+      if (!str || /^pre[-\s]?nhl/i.test(str) || /^unspecified$/i.test(str)) return 0;
+      const m = str.match(/((?:19|20)\d{2})/);
+      return m ? Number.parseInt(m[1], 10) : 1;
+    };
+
+    const seasons = [...bucketMap.values()]
+      .sort((a, b) => seasonSortKey(a.season) - seasonSortKey(b.season) || a.season.localeCompare(b.season))
+      .map((b) => ({
+        season: b.season,
+        teams: [...b.teams],
+        sig_variations: [...b.sig_variations],
+        cards: b.cards
+      }));
+
+    return {
+      player: cleanName,
+      total: rows.length,
+      seasons
+    };
+  }
+
+  // --- "Ask My Collection" Deterministic Offline NL Q&A ---
+  function askCollection(question) {
+    const rawQ = normalizeText(question);
+    if (!rawQ) {
+      return {
+        answer: 'Ask a question about your collection (e.g., "show me chunky Flames autos" or "which cards need a mag-touch?").',
+        cards: [],
+        total: 0,
+        parsedFilters: {}
+      };
+    }
+
+    const lowerQ = rawQ.toLowerCase();
+    const parsedFilters = {};
+
+    // 1. Status
+    if (/\b(?:incoming|in\s+the\s+mail|mailday|mail|on\s+the\s+way)\b/i.test(lowerQ)) {
+      parsedFilters.status = 'Incoming';
+    } else if (/\b(?:want\s*list|wants?|looking\s+for)\b/i.test(lowerQ)) {
+      parsedFilters.status = 'Want';
+    }
+
+    // 2. Flags & special serials
+    if (/\b(?:autos?|autographs?|signed|sigs?)\b/i.test(lowerQ)) parsedFilters.is_auto = true;
+    if (/\b(?:patch(?:es)?|mems?|memorabilia|jerseys?(?!\s*(?:match|#|number))|relics?|swatch(?:es)?|fight\s+strap)\b/i.test(lowerQ)) {
+      parsedFilters.is_mem = true;
+    }
+    if (/\b(?:rookies?|rcs?|ygs?|young\s+guns|future\s+watch)\b/i.test(lowerQ)) parsedFilters.is_rookie = true;
+    if (/\b(?:dupes?|duplicates?|extras?)\b/i.test(lowerQ)) parsedFilters.dupes = true;
+    if (/\b(?:for\s+trade|traders?|tradeable|\bft\b)\b/i.test(lowerQ)) parsedFilters.for_trade = true;
+    if (/\b(?:pc|personal\s+collection)\b/i.test(lowerQ)) parsedFilters.is_pc = true;
+    if (/\b(?:favs?|favorites?|favourites?|grails?)\b/i.test(lowerQ)) parsedFilters.is_fav = true;
+    if (/\b(?:sentimental|memories)\b/i.test(lowerQ)) parsedFilters.is_sentimental = true;
+    if (/\b(?:blah|meh)\b/i.test(lowerQ)) parsedFilters.is_blah = true;
+    if (/\b(?:grade\s*candidates?|to\s+grade|grading|grade)\b/i.test(lowerQ)) parsedFilters.grade_candidate = true;
+    if (/(?:1\/1|\bone\s+of\s+one\b|\b1\s+of\s+1\b)/i.test(lowerQ)) parsedFilters.is_one_of_one = true;
+    if (/\b(?:bookends?|first\s+print|last\s+print)\b/i.test(lowerQ)) parsedFilters.is_bookend = true;
+    if (/\b(?:jersey\s+match(?:es)?|jersey\s*#|jersey\s+number\s+match)\b/i.test(lowerQ)) {
+      parsedFilters.is_jersey_match = true;
+    }
+    if (/\b(?:special\s+serials?)\b/i.test(lowerQ)) parsedFilters.is_special_serial = true;
+    if (/\b(?:triage|sorting\s+tray|unsorted)\b/i.test(lowerQ)) parsedFilters.needs_triage = true;
+
+    // 3. Thickness
+    const minPtMatch = lowerQ.match(/(?:(\d{2,3})\s*pt\s*\+|(?:at\s+least|over|>=?)\s*(\d{2,3})\s*pt)/i);
+    if (minPtMatch) {
+      parsedFilters.min_pt = Number.parseInt(minPtMatch[1] || minPtMatch[2], 10);
+    } else {
+      const exactPtMatch = lowerQ.match(/\b(\d{2,3})\s*pt\b/i);
+      if (exactPtMatch) {
+        parsedFilters.thickness_pt = Number.parseInt(exactPtMatch[1], 10);
+      } else if (/\b(?:chunky|thick|thicc)\b/i.test(lowerQ)) {
+        parsedFilters.min_pt = 55;
+      }
+    }
+
+    // 4. Material
+    if (/\b(?:printing\s+plates?|plates?)\b/i.test(lowerQ)) {
+      parsedFilters.material = 'Printing Plate';
+      parsedFilters.is_plate = true;
+    } else if (/\b(?:chrome|chromium)\b/i.test(lowerQ)) {
+      parsedFilters.material = 'Chrome';
+    } else if (/\b(?:acetate|clear\s+cut)\b/i.test(lowerQ)) {
+      parsedFilters.material = 'Acetate';
+    } else if (/\bcanvas\b/i.test(lowerQ)) {
+      parsedFilters.material = 'Canvas';
+    } else if (/\b(?:foil|metal)\b/i.test(lowerQ)) {
+      parsedFilters.material = 'Foil / Metal';
+    } else if (/\b(?:vintage|soft\s+cardboard)\b/i.test(lowerQ)) {
+      parsedFilters.material = 'Soft / Vintage';
+    }
+
+    // 5. Protection / Needs
+    if (/\b(?:needs?\s+(?:a\s+)?(?:case|cases|mag(?:-?touch)?|sleeve|toploader|upgrade)|unprotected|needs?\s+protection)\b/i.test(lowerQ)) {
+      parsedFilters.needs_upgrade = true;
+    }
+    if (/\b(?:mag[-\s]?touch(?:es)?|one[-\s]?touch(?:es)?|magnetic)\b/i.test(lowerQ)) {
+      parsedFilters.protection = 'Mag-Touch';
+    } else if (/\b(?:top\s*loaders?)\b/i.test(lowerQ)) {
+      parsedFilters.protection = 'Toploader';
+    } else if (/\b(?:inner\s+sleeves?)\b/i.test(lowerQ)) {
+      parsedFilters.protection = 'Inner Sleeve';
+    } else if (/\b(?:outer\s+sleeves?)\b/i.test(lowerQ)) {
+      parsedFilters.protection = 'Outer Sleeve';
+    } else if (/\b(?:graded\s+slabs?|slabs?)\b/i.test(lowerQ)) {
+      parsedFilters.protection = 'Graded Slab';
+    } else if (/\b(?:binder\s+pages?)\b/i.test(lowerQ)) {
+      parsedFilters.protection = 'Binder Page';
+    }
+
+    // 6. Season
+    const seasonMatch = rawQ.match(/\b((?:19|20)\d{2}-\d{2})\b/);
+    if (seasonMatch) {
+      parsedFilters.season = seasonMatch[1];
+    }
+
+    // 7. Team matching (NHL_TEAMS names, nicknames, and unambiguous codes)
+    const AMBIGUOUS_CODES = new Set(['ALL', 'CAN', 'USA', 'CAR', 'SEA', 'VAN', 'COL', 'MIN', 'ANA', 'PIT', 'CHK']);
+    const TEAM_ALIASES = {
+      habs: 'MTL',
+      canadiens: 'MTL',
+      leafs: 'TOR',
+      'maple leafs': 'TOR',
+      wings: 'DET',
+      'red wings': 'DET',
+      hawks: 'CHI',
+      blackhawks: 'CHI',
+      avs: 'COL',
+      avalanche: 'COL',
+      bolts: 'TBL',
+      lightning: 'TBL',
+      pens: 'PIT',
+      penguins: 'PIT',
+      caps: 'WSH',
+      capitals: 'WSH',
+      nucks: 'VAN',
+      canucks: 'VAN',
+      sens: 'OTT',
+      senators: 'OTT',
+      isles: 'NYI',
+      islanders: 'NYI',
+      rags: 'NYR',
+      rangers: 'NYR',
+      preds: 'NSH',
+      predators: 'NSH',
+      jackets: 'CBJ',
+      'blue jackets': 'CBJ',
+      knights: 'VGK',
+      'golden knights': 'VGK',
+      canes: 'CAR',
+      hurricanes: 'CAR',
+      yotes: 'ARI',
+      coyotes: 'ARI',
+      nordiques: 'QUE',
+      whalers: 'HFD'
+    };
+
+    for (const [alias, code] of Object.entries(TEAM_ALIASES)) {
+      const re = new RegExp(`\\b${alias.replace(/\s+/g, '\\s+')}\\b`, 'i');
+      if (re.test(lowerQ)) {
+        parsedFilters.team = code;
+        break;
+      }
+    }
+    if (!parsedFilters.team) {
+      for (const t of NHL_TEAMS) {
+        const fullRe = new RegExp(`\\b${t.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+        if (fullRe.test(lowerQ)) {
+          parsedFilters.team = t.code;
+          break;
+        }
+        const words = t.name.split(/\s+/);
+        const nick = words[words.length - 1];
+        if (nick.length >= 4 && !['Club', 'Hockey', 'Stars', 'Team', 'Card'].includes(nick)) {
+          const nickRe = new RegExp(`\\b${nick.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+          if (nickRe.test(lowerQ)) {
+            parsedFilters.team = t.code;
+            break;
+          }
+        }
+        const codeRe = AMBIGUOUS_CODES.has(t.code)
+          ? new RegExp(`\\b${t.code}\\b`)
+          : new RegExp(`\\b${t.code}\\b`, 'i');
+        if (codeRe.test(rawQ)) {
+          parsedFilters.team = t.code;
+          break;
+        }
+      }
+    }
+
+    // 8. Data-driven matching from collection (locations, sets, players)
+    const allCards = db.prepare('SELECT * FROM cards ORDER BY updated_at DESC, id DESC').all().map(hydrateCardRow);
+
+    const distinctLocations = [...new Set(allCards.map((c) => c.location).filter(Boolean))].sort(
+      (a, b) => b.length - a.length
+    );
+    for (const loc of distinctLocations) {
+      const escaped = loc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escaped}\\b`, 'i').test(lowerQ)) {
+        parsedFilters.location = loc;
+        break;
+      }
+    }
+
+    const SET_KEYWORDS = [
+      'allure',
+      'o-pee-chee platinum',
+      'opc platinum',
+      'o-pee-chee',
+      'series 1',
+      'series 2',
+      'extended',
+      'sp authentic',
+      'sp game used',
+      'the cup',
+      'artifacts',
+      'tim hortons',
+      'black diamond',
+      'stature',
+      'clear cut',
+      'trilogy',
+      'synergy',
+      'metal universe',
+      'premier',
+      'mvp',
+      'parkhurst',
+      'prizm',
+      'upper deck ice'
+    ];
+    for (const sk of SET_KEYWORDS) {
+      if (new RegExp(`\\b${sk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lowerQ)) {
+        parsedFilters.set_keyword = sk === 'opc platinum' ? 'o-pee-chee platinum' : sk;
+        break;
+      }
+    }
+    if (!parsedFilters.set_keyword) {
+      const distinctSets = [...new Set(allCards.map((c) => c.set_name).filter(Boolean))].sort(
+        (a, b) => b.length - a.length
+      );
+      for (const s of distinctSets) {
+        const escaped = s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`\\b${escaped}\\b`, 'i').test(lowerQ)) {
+          parsedFilters.set_keyword = s;
+          break;
+        }
+      }
+    }
+
+    const STOP_WORDS = new Set([
+      'the', 'and', 'for', 'with', 'from', 'that', 'this', 'have', 'what', 'which', 'show', 'find',
+      'list', 'all', 'cards', 'card', 'many', 'how', 'much', 'worth', 'value', 'total', 'box', 'binder',
+      'auto', 'autos', 'patch', 'rookie', 'rookies', 'dupe', 'dupes', 'want', 'wants', 'mail', 'incoming',
+      'chrome', 'allure', 'acetate', 'plate', 'plates', 'chunky', 'thick', 'needs', 'need', 'case',
+      'sleeve', 'inner', 'outer', 'mag', 'touch', 'grade', 'bookend', 'jersey', 'match', 'fav', 'blah',
+      'sentimental', 'trade', 'special', 'serial', 'serials'
+    ]);
+
+    const playerSet = new Set();
+    for (const c of allCards) {
+      for (const p of c.players || [c.player]) {
+        if (p) playerSet.add(p);
+      }
+    }
+    const sortedPlayers = [...playerSet].sort((a, b) => b.length - a.length);
+    for (const p of sortedPlayers) {
+      const escapedFull = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escapedFull}\\b`, 'i').test(lowerQ)) {
+        parsedFilters.player = p;
+        break;
+      }
+    }
+    if (!parsedFilters.player) {
+      for (const p of sortedPlayers) {
+        const parts = p.split(/\s+/);
+        const last = parts[parts.length - 1];
+        if (last && last.length >= 3 && !STOP_WORDS.has(last.toLowerCase())) {
+          const escapedLast = last.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          if (new RegExp(`\\b${escapedLast}\\b`, 'i').test(lowerQ)) {
+            parsedFilters.player = p;
+            break;
+          }
+        }
+      }
+    }
+
+    // Filter cards using parsedFilters
+    const hasAnyFilter = Object.keys(parsedFilters).length > 0;
+    const matchedCards = allCards.filter((c) => {
+      if (parsedFilters.status && (c.status || 'Owned') !== parsedFilters.status) return false;
+      if (parsedFilters.is_auto && !c.is_auto) return false;
+      if (parsedFilters.is_mem && !c.is_mem) return false;
+      if (parsedFilters.is_rookie && !c.is_rookie) return false;
+      if (parsedFilters.dupes && (c.qty || 1) <= 1) return false;
+      if (parsedFilters.for_trade && !c.for_trade && (c.qty || 1) <= 1) return false;
+      if (parsedFilters.is_pc && !c.is_pc) return false;
+      if (parsedFilters.is_fav && !c.is_fav) return false;
+      if (parsedFilters.is_sentimental && !c.is_sentimental) return false;
+      if (parsedFilters.is_blah && !c.is_blah) return false;
+      if (parsedFilters.grade_candidate && !c.grade_candidate) return false;
+      if (parsedFilters.needs_triage && !c.needs_triage) return false;
+      if (parsedFilters.needs_upgrade && !c.needs_upgrade) return false;
+
+      if (parsedFilters.is_one_of_one || parsedFilters.is_bookend || parsedFilters.is_jersey_match || parsedFilters.is_special_serial) {
+        const sInfo = analyzeSerial(c.serial_number, c.jersey_number);
+        if (parsedFilters.is_one_of_one && !sInfo.is_one_of_one) return false;
+        if (parsedFilters.is_bookend && !sInfo.is_bookend) return false;
+        if (parsedFilters.is_jersey_match && !sInfo.is_jersey_match) return false;
+        if (parsedFilters.is_special_serial && !c.is_special_serial) return false;
+      }
+
+      if (parsedFilters.min_pt && (Number(c.thickness_pt) || 35) < parsedFilters.min_pt) return false;
+      if (parsedFilters.thickness_pt && (Number(c.thickness_pt) || 35) !== parsedFilters.thickness_pt) return false;
+
+      if (parsedFilters.material) {
+        const matMatch = normalizeKeyPart(c.material) === normalizeKeyPart(parsedFilters.material);
+        const plateMatch = parsedFilters.is_plate && Boolean(c.is_plate);
+        if (!matMatch && !plateMatch) return false;
+      }
+
+      if (parsedFilters.protection) {
+        const pNeedle = normalizeKeyPart(parsedFilters.protection);
+        const matchesProt =
+          normalizeKeyPart(c.protection).includes(pNeedle) ||
+          normalizeKeyPart(c.holder).includes(pNeedle) ||
+          normalizeKeyPart(c.sleeve).includes(pNeedle) ||
+          normalizeKeyPart(c.target_protection).includes(pNeedle);
+        if (!matchesProt) return false;
+      }
+
+      if (parsedFilters.season && normalizeKeyPart(c.season) !== normalizeKeyPart(parsedFilters.season)) {
+        return false;
+      }
+
+      if (parsedFilters.team) {
+        const tCode = parsedFilters.team;
+        if (c.team !== tCode && !(c.teams || []).includes(tCode)) return false;
+      }
+
+      if (parsedFilters.location && normalizeKeyPart(c.location) !== normalizeKeyPart(parsedFilters.location)) {
+        return false;
+      }
+
+      if (parsedFilters.set_keyword) {
+        const sk = normalizeKeyPart(parsedFilters.set_keyword);
+        const inSet =
+          normalizeKeyPart(c.set_name).includes(sk) ||
+          normalizeKeyPart(c.set_family).includes(sk) ||
+          normalizeKeyPart(c.subset).includes(sk);
+        if (!inSet) return false;
+      }
+
+      if (parsedFilters.player) {
+        const pNeedle = normalizeKeyPart(parsedFilters.player);
+        const inPlayer =
+          normalizeKeyPart(c.player).includes(pNeedle) ||
+          (c.players || []).some((p) => normalizeKeyPart(p).includes(pNeedle));
+        if (!inPlayer) return false;
+      }
+
+      // Fallback keyword search if no structured filter matched
+      if (!hasAnyFilter) {
+        const tokens = lowerQ.split(/\s+/).filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+        if (!tokens.length) return true;
+        const hay = [
+          c.player, c.team, c.season, c.set_name, c.subset, c.variant,
+          c.card_number, c.location, c.material, c.protection, c.notes
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return tokens.every((tok) => hay.includes(tok));
+      }
+
+      return true;
+    });
+
+    const totalQty = matchedCards.reduce((sum, c) => sum + (c.qty || 1), 0);
+    const totalValue = Math.round(
+      matchedCards.reduce((sum, c) => sum + (Number(c.est_value) || 0) * (c.qty || 1), 0) * 100
+    ) / 100;
+
+    const filterSummary = Object.entries(parsedFilters)
+      .map(([k, v]) => (v === true ? k.replace(/^is_/, '').replace(/_/g, ' ') : `${k.replace(/_/g, ' ')}: ${v}`))
+      .join(', ');
+
+    let answer;
+    if (!matchedCards.length) {
+      answer = `No cards matched${filterSummary ? ` (${filterSummary})` : ` "${rawQ}"`}.`;
+    } else {
+      const valuePart = totalValue > 0 ? ` · Est. value $${totalValue.toFixed(2)}` : '';
+      const qtyPart = totalQty !== matchedCards.length ? ` (${totalQty} physical copies)` : '';
+      answer = `Found ${matchedCards.length} card${matchedCards.length === 1 ? '' : 's'}${qtyPart}${valuePart}${filterSummary ? ` matching ${filterSummary}` : ''}.`;
+    }
+
+    return {
+      answer,
+      cards: matchedCards,
+      total: matchedCards.length,
+      parsedFilters
+    };
+  }
+
   function close() {
     db.close();
   }
@@ -2967,6 +3751,15 @@ export function createCardStore(dbPath) {
     renameFieldListValue,
     getCard,
     getCardHistory,
+    getCardValueHistory,
+    addCardValuePoint,
+    getTriageQueue,
+    completeTriage,
+    matchTradeWants,
+    getCuratedShowcase,
+    saveCuratedShowcase,
+    getCareerTimeline,
+    askCollection,
     addOrIncrementCard,
     updateCard,
     setCardStatus,

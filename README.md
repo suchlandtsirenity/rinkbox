@@ -74,6 +74,9 @@ npm test
 - **Box Break / Rip Session Logger & Master Checklist Importer**: Log hobby box / blaster rip sessions with hit recaps, and paste raw Beckett/TCDB/Cardboard Connection checklists to track Owned vs Missing across sets.
 - **Rolling Auto-Backups (`data/backups/`)**: Create rolling JSON snapshots (automatically keeping the latest 5) with 1-click restore.
 - **Tactile 3D Holographic Foil Tilt**: Subtle pointer-reactive 3D foil tilt on Holo/Refractor/Chrome cards in Gallery & Showcase (automatically disabled when `prefers-reduced-motion` is enabled).
+- **Special Serial # Detector & Value Sparklines**: Automatically badges `1/1`, **Bookends** (`01/99`, `99/99`), and **Jersey # Matches** (e.g. `47/99` for `#47`), plus manual value check-in sparklines inside Edit Card.
+- **Memory & Card Show Suite**: **Card Show Offline Pocket Export** (single-file mobile HTML with offline checkboxes), **Sorting Tray Triage Queue**, **Rapid "Do I Have This?" Checker**, and **Partner Want-List Trade Matcher**.
+- **Curated Showcases & AI Suite**: **Grail Display Shelf** (Wood / Velvet / Arena Ice / Acrylic + PNG wallpaper export), **My Card Roster** hockey rink lineup builder, **PC Career Museum Timeline**, **Color-Sorted Rainbow Gallery**, **Offline "Ask My Collection" Natural Search**, and opt-in **Gemini 4 Multi-Card Flat-Lay Batch Scanner**.
 
 ### Style Systems & Token Forge Compatibility
 - **5 Whole Style Systems** (independent of color palette): *Rink Ledger*, *90s Card Shop*, *Arena Glass*, *Vintage Binder*, and *Pro Grader*, each with optional signature layout quirks (retro corner stickers, 3-ring binder holes, slab headers, foil sheen).

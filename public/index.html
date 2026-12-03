@@ -80,13 +80,24 @@
         <details class="header-menu" id="header-tools-menu">
           <summary class="btn btn-primary" aria-haspopup="menu">Tools &amp; Settings ▾</summary>
           <div class="header-menu-panel" role="menu">
-            <div class="menu-group-label">Collection Tools</div>
+            <div class="menu-group-label">Quick Discovery &amp; Triage</div>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-ask">Ask My Collection (Natural Search)</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-rapid-check">Rapid &ldquo;Do I Have This?&rdquo; Checker</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-triage">Sorting Tray Triage Queue</button>
+            <div class="menu-divider"></div>
+            <div class="menu-group-label">Showcase &amp; Trade</div>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-curated">Grail Display Shelf &amp; Card Roster</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-timeline">PC Career Museum Timeline</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-want-matcher">Match Partner&rsquo;s Want List</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-wrapped">Stats &amp; Binder Roulette <kbd>R</kbd></button>
+            <div class="menu-divider"></div>
+            <div class="menu-group-label">Scanners &amp; Intake</div>
             <button type="button" class="menu-item" role="menuitem" id="btn-open-ai-scanner">AI Photo-to-Card Scanner</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-batch-scan">Batch Flat-Lay Photo Scanner (AI)</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-open-quicksnap">Quick-Snap Camera &amp; Crop</button>
             <button type="button" class="menu-item" role="menuitem" id="btn-open-rip-logger">Box Break / Rip Logger</button>
             <button type="button" class="menu-item" role="menuitem" id="btn-open-checklists">Master Checklist Importer</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-wrapped">Stats &amp; Binder Roulette <kbd>R</kbd></button>
             <button type="button" class="menu-item" role="menuitem" id="btn-open-inspector">Spot the Difference (Compare 2)</button>
-            <button type="button" class="menu-item" role="menuitem" id="btn-open-quicksnap">Quick-Snap Camera &amp; Crop</button>
             <button type="button" class="menu-item" role="menuitem" id="btn-open-bulk">Bulk Paste Stack</button>
             <div class="menu-divider"></div>
             <div class="menu-group-label">Card &amp; Sleeve Setup</div>
@@ -94,7 +105,8 @@
             <button type="button" class="menu-item" role="menuitem" id="btn-open-rules">Base Defaults &amp; Auto-Sleeve Rules</button>
             <button type="button" class="menu-item" role="menuitem" id="btn-open-fields">Manage Field Values</button>
             <div class="menu-divider"></div>
-            <div class="menu-group-label">Appearance &amp; Data</div>
+            <div class="menu-group-label">Appearance &amp; Export</div>
+            <a class="menu-item" role="menuitem" href="/api/export/pocket-html" download>Export Card Show Pocket (.html)</a>
             <button type="button" class="menu-item" role="menuitem" id="btn-open-tools">Themes, Style Systems &amp; Backup</button>
           </div>
         </details>
@@ -352,6 +364,7 @@
         </div>
         <div class="dupes-banner-actions">
           <button type="button" class="btn btn-primary" id="btn-open-trade-builder">Trade / Sale Builder...</button>
+          <button type="button" class="btn btn-secondary" id="btn-dupes-want-matcher">Match Want List...</button>
           <button type="button" class="btn btn-secondary" id="btn-copy-trade-list">Copy Trade List</button>
           <a href="/api/export/csv?dupes=1" class="btn btn-secondary" download>Export Dupes CSV</a>
         </div>
@@ -382,6 +395,7 @@
           <button type="button" class="filter-pill extra-filter-pill" data-view="rookies">Rookies</button>
           <button type="button" class="filter-pill extra-filter-pill" data-view="hits">Hits</button>
           <button type="button" class="filter-pill extra-filter-pill" data-view="plates">Plates 1/1</button>
+          <button type="button" class="filter-pill extra-filter-pill" data-view="special_serials">★ Special Serials</button>
           <button type="button" class="filter-pill extra-filter-pill" data-view="multi">Multi-Player</button>
           <button type="button" class="filter-pill extra-filter-pill" data-view="grade_candidates">⬡ Grade Prep</button>
           <button type="button" class="filter-pill extra-filter-pill" data-view="needs_case">Needs Case</button>
@@ -424,6 +438,7 @@
             <button type="button" class="layout-btn" data-layout-mode="grid" aria-pressed="false" title="Visual card gallery">Gallery</button>
             <button type="button" class="layout-btn" data-layout-mode="filmstrip" aria-pressed="false" title="Horizontal showcase with info dock at the bottom">Showcase</button>
           </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-gallery-color-sort" aria-pressed="false" title="Sort Gallery cards by dominant photo color hue (Rainbow Sort)">🌈 Rainbow Sort</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-edit-visible-lines" hidden>Edit Visible Lines...</button>
         </div>
         <div id="table-sort-status" class="sr-only" role="status" aria-live="polite"></div>
@@ -1130,6 +1145,10 @@
           <input id="ed-serial" name="serial_number" placeholder="e.g. 42/99 or 1/1">
         </div>
         <div class="field">
+          <label for="ed-jersey-number">Jersey #</label>
+          <input id="ed-jersey-number" name="jersey_number" placeholder="e.g. 47 for Jersey Match">
+        </div>
+        <div class="field">
           <label for="ed-qty">Quantity</label>
           <input id="ed-qty" name="qty" type="number" min="1" max="9999" required>
         </div>
@@ -1212,6 +1231,7 @@
         <label class="toggle-chip toggle-chip-fav"><input type="checkbox" id="ed-fav" name="is_fav"><span>♥ Fav</span></label>
         <label class="toggle-chip toggle-chip-sent"><input type="checkbox" id="ed-sentimental" name="is_sentimental"><span>✦ Sentimental</span></label>
         <label class="toggle-chip toggle-chip-blah"><input type="checkbox" id="ed-blah" name="is_blah"><span>~ Blah</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="ed-needs-triage" name="needs_triage"><span>Needs Triage</span></label>
       </div>
 
       <!-- Local Photos (front / back) -->
@@ -1243,6 +1263,19 @@
         <label for="ed-notes">Notes</label>
         <textarea id="ed-notes" name="notes" rows="2" placeholder="e.g. sharp corners, 3-color patch, slight Allure curve"></textarea>
       </div>
+
+      <details class="tools-details" id="ed-value-history-details">
+        <summary>Value Check-In Sparkline &amp; Price History</summary>
+        <div class="value-history-panel">
+          <div id="ed-value-sparkline" class="value-sparkline"></div>
+          <div class="value-checkin-row">
+            <input id="ed-val-checkin" type="number" step="0.01" min="0" placeholder="New Est. $ (e.g. 45.00)" aria-label="New estimated value">
+            <input id="ed-val-note" type="text" placeholder="Note (e.g. eBay comp, card show)" aria-label="Value check-in note">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-add-val-checkin">+ Check-In</button>
+          </div>
+          <div id="ed-value-history-list" class="history-list"></div>
+        </div>
+      </details>
 
       <details class="tools-details" id="ed-history-details">
         <summary>Audit Trail — Last Touched &amp; Move History</summary>
@@ -1868,6 +1901,241 @@
     <div class="dialog-footer">
       <span class="muted">Matches automatically against your Owned, Incoming, and Want List inventory.</span>
       <button type="button" class="btn btn-secondary" data-close-dialog="checklists-dialog">Done</button>
+    </div>
+  </dialog>
+
+  <!-- 1. Ask My Collection (Natural-Language Q&A) Dialog -->
+  <dialog id="ask-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="ask-dialog-title">
+    <div class="dialog-header">
+      <h2 id="ask-dialog-title">Ask My Collection</h2>
+      <button type="button" class="btn-icon" data-close-dialog="ask-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <form id="ask-form" class="ask-form">
+        <label for="ask-input" class="sr-only">Ask a question about your hockey cards</label>
+        <input id="ask-input" type="search" placeholder="e.g. How many Connor Zary autos do I have? or Show all 1/1 plates" autocomplete="off" required>
+        <button type="submit" class="btn btn-primary" id="btn-ask-submit">Ask</button>
+      </form>
+      <div class="ask-examples" aria-label="Example questions">
+        <button type="button" class="pill-btn" data-ask-example="Show all special serials">★ Special serials</button>
+        <button type="button" class="pill-btn" data-ask-example="Which cards need a case upgrade?">Needs case upgrade</button>
+        <button type="button" class="pill-btn" data-ask-example="How many rookie autos do I have?">Rookie autos</button>
+        <button type="button" class="pill-btn" data-ask-example="Show my Flames PC cards">Flames PC</button>
+        <button type="button" class="pill-btn" data-ask-example="What cards are incoming in the mail?">Incoming mail</button>
+        <button type="button" class="pill-btn" data-ask-example="Show duplicates over $20">Dupes over $20</button>
+      </div>
+      <div id="ask-answer-box" class="ask-answer-box" hidden aria-live="polite"></div>
+      <div id="ask-filters-bar" class="tag-row" hidden></div>
+      <div id="ask-results-list" class="ask-results-list"></div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">Click any matching card to open it in Edit Card.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="ask-dialog">Close</button>
+    </div>
+  </dialog>
+
+  <!-- 2. Rapid "Do I Already Have This?" Checker Dialog -->
+  <dialog id="rapid-check-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="rapid-check-title">
+    <div class="dialog-header">
+      <h2 id="rapid-check-title">Rapid &ldquo;Do I Already Have This?&rdquo; Checker</h2>
+      <button type="button" class="btn-icon" data-close-dialog="rapid-check-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <p class="dialog-help">Distraction-free card show &amp; bin checker. Lock a set (optional), then type a card <code>#</code> or player name — press <kbd>Enter</kbd> to quick-add if it&rsquo;s new!</p>
+      <div class="dialog-grid">
+        <div class="field">
+          <label for="rc-season">Season (optional lock)</label>
+          <input id="rc-season" list="dl-seasons" placeholder="2024-25">
+        </div>
+        <div class="field">
+          <label for="rc-set">Brand / Set (optional lock)</label>
+          <input id="rc-set" list="dl-sets" placeholder="Upper Deck Series 1">
+        </div>
+        <div class="field">
+          <label for="rc-query">Card # or Player Name *</label>
+          <input id="rc-query" type="search" placeholder="e.g. 201 or Connor Zary" autocomplete="off">
+        </div>
+      </div>
+      <div id="rc-banner" class="rapid-banner is-idle" role="status" aria-live="polite">
+        <div class="rapid-banner-status">Type a card # or player above to check instantly</div>
+        <div class="rapid-banner-sub">Checks Owned, Incoming Mail, and Want List in real time.</div>
+      </div>
+      <div id="rc-matches-list" class="ask-results-list"></div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">Tip: Press <kbd>Enter</kbd> on a NEW card to log it directly into inventory.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="rapid-check-dialog">Done</button>
+    </div>
+  </dialog>
+
+  <!-- 3. Sorting Tray Triage Queue Dialog -->
+  <dialog id="triage-dialog" class="app-dialog app-dialog-wide" closedby="any" aria-labelledby="triage-dialog-title">
+    <div class="dialog-header">
+      <h2 id="triage-dialog-title">Sorting Tray Triage Queue</h2>
+      <button type="button" class="btn-icon" data-close-dialog="triage-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <div class="triage-topbar">
+        <span id="triage-progress" class="badge badge-pc">0 cards in queue</span>
+        <label class="lock-toggle">
+          <input type="checkbox" id="triage-include-incomplete" checked>
+          <span>Include cards missing Box/Location</span>
+        </label>
+      </div>
+      <div id="triage-stage" class="triage-stage"></div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">Sleeving, boxing, and clearing triage logs each move in the card&rsquo;s Audit Trail.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="triage-dialog">Close</button>
+    </div>
+  </dialog>
+
+  <!-- 4. Grail Display Shelf & Card Roster Dialog -->
+  <dialog id="curated-dialog" class="app-dialog app-dialog-xl" closedby="any" aria-labelledby="curated-dialog-title">
+    <div class="dialog-header">
+      <h2 id="curated-dialog-title">Grail Display Shelf &amp; My Card Roster</h2>
+      <button type="button" class="btn-icon" data-close-dialog="curated-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <div class="subtab-bar" role="tablist" aria-label="Curated showcase mode">
+        <button type="button" role="tab" class="subtab-btn is-active" data-curated-tab="shelf" aria-selected="true">Grail Display Shelf (12 Slots)</button>
+        <button type="button" role="tab" class="subtab-btn" data-curated-tab="roster" aria-selected="false">My Card Roster (Hockey Lineup)</button>
+      </div>
+
+      <!-- Subtab 1: Grail Display Shelf -->
+      <div id="curated-shelf-panel" class="curated-panel">
+        <div class="curated-toolbar">
+          <div class="field" style="flex:1;min-inline-size:180px;">
+            <label for="shelf-title-input">Shelf Title</label>
+            <input id="shelf-title-input" placeholder="My Top Grails">
+          </div>
+          <div class="field">
+            <label for="shelf-theme-select">Display Frame Theme</label>
+            <select id="shelf-theme-select">
+              <option value="wood">Warm Walnut Wood</option>
+              <option value="velvet">Collector Velvet</option>
+              <option value="ice">Arena Ice</option>
+              <option value="acrylic">Museum Acrylic</option>
+            </select>
+          </div>
+          <div class="field" style="flex:1;min-inline-size:200px;">
+            <label for="shelf-card-pick">Add Card to Shelf</label>
+            <div class="input-with-btn">
+              <select id="shelf-card-pick"></select>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-shelf-add-card">+ Add</button>
+            </div>
+          </div>
+        </div>
+        <div id="grail-shelf-stage" class="grail-shelf" data-shelf-theme="wood"></div>
+        <div class="tools-btn-row" style="margin-top:0.75rem;">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-shelf-save">Save Shelf</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-shelf-export-png">Export Shelf PNG</button>
+        </div>
+      </div>
+
+      <!-- Subtab 2: My Card Roster (Hockey Lineup) -->
+      <div id="curated-roster-panel" class="curated-panel" hidden>
+        <div class="curated-toolbar">
+          <div class="field" style="flex:1;min-inline-size:200px;">
+            <label for="roster-name-input">Starting Lineup Name</label>
+            <input id="roster-name-input" placeholder="All-Time PC Starting Six">
+          </div>
+          <div class="field" style="align-self:end;">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-roster-save">Save Lineup</button>
+          </div>
+        </div>
+        <div id="roster-rink" class="roster-rink"></div>
+      </div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">Showcase your top 12 grail cards or build a starting hockey lineup from your collection.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="curated-dialog">Done</button>
+    </div>
+  </dialog>
+
+  <!-- 5. PC Career Museum Timeline Dialog -->
+  <dialog id="timeline-dialog" class="app-dialog app-dialog-xl" closedby="any" aria-labelledby="timeline-dialog-title">
+    <div class="dialog-header">
+      <h2 id="timeline-dialog-title">PC Career Museum Timeline</h2>
+      <button type="button" class="btn-icon" data-close-dialog="timeline-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <form id="timeline-form" class="timeline-toolbar">
+        <div class="field" style="flex:1;min-inline-size:220px;">
+          <label for="timeline-player-input">Choose Player</label>
+          <input id="timeline-player-input" list="dl-players" placeholder="e.g. Connor Zary" required>
+        </div>
+        <button type="submit" class="btn btn-primary" style="align-self:end;">Load Career Strip</button>
+        <span id="timeline-summary" class="muted" style="align-self:end;"></span>
+      </form>
+      <div id="timeline-track" class="timeline-track">
+        <p class="muted">Pick a player above to view their season-by-season card evolution, teams, and signature variations.</p>
+      </div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">Scroll horizontally to walk through each season of a player&rsquo;s career.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="timeline-dialog">Close</button>
+    </div>
+  </dialog>
+
+  <!-- 6. Match Partner's Want List Dialog -->
+  <dialog id="want-matcher-dialog" class="app-dialog app-dialog-xl" closedby="any" aria-labelledby="want-matcher-title">
+    <div class="dialog-header">
+      <h2 id="want-matcher-title">Match Trading Partner&rsquo;s Want List</h2>
+      <button type="button" class="btn-icon" data-close-dialog="want-matcher-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <p class="dialog-help">Paste a trading partner&rsquo;s want list (one card per line) to instantly see which cards you have available to trade.</p>
+      <div class="field">
+        <label for="wm-input">Partner&rsquo;s Want List</label>
+        <textarea id="wm-input" rows="5" placeholder="2023-24 Upper Deck #462 Connor Zary&#10;2024-25 OPC Platinum #201 Macklin Celebrini&#10;Connor Bedard Young Guns"></textarea>
+      </div>
+      <div class="tools-btn-row" style="margin-block:0.6rem;align-items:center;">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-wm-match">Find Matches</button>
+        <label class="lock-toggle">
+          <input type="checkbox" id="wm-include-all">
+          <span>Include All Owned (not just Dupes &amp; For Trade)</span>
+        </label>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-wm-copy-reply" disabled>Copy Trade Reply</button>
+      </div>
+      <div id="wm-results" class="wm-results"></div>
+    </div>
+    <div class="dialog-footer">
+      <span class="muted">1-click Copy Trade Reply formats your matched cards for Reddit, Discord, or forum PMs.</span>
+      <button type="button" class="btn btn-secondary" data-close-dialog="want-matcher-dialog">Done</button>
+    </div>
+  </dialog>
+
+  <!-- 7. Batch Flat-Lay AI Photo Scanner Dialog -->
+  <dialog id="batch-scan-dialog" class="app-dialog app-dialog-xl" closedby="any" aria-labelledby="batch-scan-title">
+    <div class="dialog-header">
+      <h2 id="batch-scan-title">Batch Flat-Lay Photo Scanner (AI)</h2>
+      <button type="button" class="btn-icon" data-close-dialog="batch-scan-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <div class="dialog-body">
+      <div id="batch-ai-status-banner" class="ai-status-banner">Upload a flat-lay photo of 4&ndash;9 cards spread on a desk to detect, crop, and review them all at once.</div>
+      <div class="ai-upload-zone">
+        <div class="ai-upload-controls">
+          <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+            Choose Flat-Lay Photo
+            <input type="file" id="batch-scan-file" accept="image/*" capture="environment" hidden>
+          </label>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-run-scan" disabled>Detect &amp; Crop Cards (AI)</button>
+          <span id="batch-scan-status" class="muted"></span>
+        </div>
+        <div id="batch-preview-wrap" class="ai-preview-wrap" hidden>
+          <img id="batch-scan-preview" class="ai-preview-img" alt="Selected flat-lay photo preview">
+        </div>
+      </div>
+
+      <div id="batch-crop-grid" class="batch-crop-grid"></div>
+    </div>
+    <div class="dialog-footer">
+      <span id="batch-save-summary" class="muted">Nothing is saved until you click Save All Selected Cards.</span>
+      <div class="dialog-footer-right">
+        <button type="button" class="btn btn-secondary" data-close-dialog="batch-scan-dialog">Close</button>
+        <button type="button" class="btn btn-primary" id="btn-batch-save-all" disabled>Save All Selected Cards</button>
+      </div>
     </div>
   </dialog>
 

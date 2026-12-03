@@ -1207,3 +1207,154 @@ test('v3 features: Keep Best Copy, Box Capacity, Smart Folders, Rip Sessions, Ch
     fs.rmSync(tmpBackups, { recursive: true, force: true });
   }
 });
+
+test('v4 features: Special Serials, Value Sparklines, Triage, Pocket HTML, Want Matcher, Grail/Roster, Career Timeline, Batch AI & Ask', async () => {
+  const { server, store } = createAppServer({ dbPath: ':memory:' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Special Serial # Detector (Jersey Match #47 + Bookend + 1/1) & needs_triage
+    const cJersey = store.addOrIncrementCard({
+      season: '2023-24',
+      set_name: 'O-Pee-Chee Platinum',
+      card_number: '214',
+      player: 'Connor Zary',
+      team: 'CGY',
+      variant: 'Arctic Freeze',
+      serial_number: '47/99',
+      jersey_number: '47',
+      material: 'Chrome',
+      thickness_pt: 55,
+      is_pc: 1,
+      needs_triage: 1,
+      est_value: 45,
+      qty: 1
+    }).card;
+    assert.ok(cJersey.is_special_serial);
+    assert.ok(cJersey.serial_badges.includes('Jersey #47'));
+
+    const cBookend = store.addOrIncrementCard({
+      season: '2024-25',
+      set_name: 'Upper Deck Series 1',
+      card_number: '12',
+      player: 'Connor Zary',
+      team: 'CGY',
+      variant: 'Exclusives',
+      serial_number: '01/100',
+      qty: 2,
+      for_trade: 1,
+      location: 'Box A'
+    }).card;
+    assert.ok(cBookend.serial_badges.includes('Bookend'));
+
+    const specialList = store.listCards({ view: 'special_serials' });
+    assert.equal(specialList.total, 2);
+
+    // 2. Value Check-In Sparklines
+    const v1 = await fetch(`${base}/api/cards/${cJersey.id}/value-history`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: 55, note: 'eBay comp' })
+    });
+    assert.equal(v1.status, 201);
+    const v2 = await fetch(`${base}/api/cards/${cJersey.id}/value-history`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: 72, note: 'Card show' })
+    });
+    assert.equal(v2.status, 201);
+    const vhGet = await (await fetch(`${base}/api/cards/${cJersey.id}/value-history`)).json();
+    assert.equal(vhGet.history.length, 2);
+    assert.equal(store.getCard(cJersey.id).est_value, 72);
+
+    // 3. Sorting Tray Triage Queue + Complete
+    const triGet = await (await fetch(`${base}/api/triage`)).json();
+    assert.equal(triGet.items.length, 1);
+    assert.equal(triGet.items[0].id, cJersey.id);
+
+    const triDone = await fetch(`${base}/api/cards/${cJersey.id}/triage-done`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ location: 'Zary PC Box', holder: 'Mag-Touch' })
+    });
+    assert.equal(triDone.status, 200);
+    assert.equal((await triDone.json()).card.needs_triage, 0);
+
+    // 4. Offline Card Show Pocket HTML Export
+    const pocketRes = await fetch(`${base}/api/export/pocket-html`);
+    assert.equal(pocketRes.status, 200);
+    assert.ok(pocketRes.headers.get('content-type').includes('text/html'));
+    const pocketHtml = await pocketRes.text();
+    assert.ok(pocketHtml.includes('<!doctype html>') || pocketHtml.includes('<!DOCTYPE html>'));
+    assert.ok(pocketHtml.includes('RinkBox'));
+
+    // 5. Partner Want-List Trade Matcher
+    const matchRes = await fetch(`${base}/api/trades/match-wants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: '12 Connor Zary - Calgary Flames\n999 Wayne Gretzky - Edmonton Oilers',
+        includeAllOwned: false
+      })
+    });
+    assert.equal(matchRes.status, 200);
+    const matchData = await matchRes.json();
+    assert.equal(matchData.matched.length, 1);
+    assert.equal(matchData.unmatched.length, 1);
+    assert.ok(matchData.replyText.includes('Connor Zary'));
+
+    // 6. Grail Display Shelf & Card Roster Lineup
+    const curPut = await fetch(`${base}/api/showcase-curated`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        grail_shelf: { theme: 'velvet', title: 'Zary Grails', slots: [cJersey.id] },
+        card_roster: { name: 'Flames Line 1', slots: { LW: cJersey.id, C: cBookend.id, RW: null, LD: null, RD: null, G: null } }
+      })
+    });
+    assert.equal(curPut.status, 200);
+    const curData = await curPut.json();
+    assert.equal(curData.grail_shelf.theme, 'velvet');
+    assert.equal(curData.card_roster.slots.LW, cJersey.id);
+    assert.ok(curData.cards[cJersey.id]);
+
+    // 7. PC Career Museum Timeline
+    const tlRes = await fetch(`${base}/api/career-timeline?player=Connor%20Zary`);
+    assert.equal(tlRes.status, 200);
+    const tlData = await tlRes.json();
+    assert.equal(tlData.total, 2);
+    assert.equal(tlData.seasons.length, 2);
+    assert.equal(tlData.seasons[0].season, '2023-24');
+    assert.equal(tlData.seasons[1].season, '2024-25');
+
+    // 8. Offline "Ask My Collection" NL Query
+    const askRes = await fetch(`${base}/api/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Show me Connor Zary Chrome cards with jersey match' })
+    });
+    assert.equal(askRes.status, 200);
+    const askData = await askRes.json();
+    assert.equal(askData.total, 1);
+    assert.equal(askData.cards[0].id, cJersey.id);
+
+    // 9. Batch Flat-Lay AI Scanner 503 guard when GEMINI_API_KEY unset
+    if (!process.env.GEMINI_API_KEY) {
+      const batchRes = await fetch(`${base}/api/ai/scan-batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=' })
+      });
+      assert.equal(batchRes.status, 503);
+    }
+
+    // 10. CSV roundtrip preserves jersey_number
+    const csv = cardsToCsv(store.exportAll());
+    const reparsed = parseCsv(csv);
+    assert.ok(reparsed.some((r) => r.jersey_number === '47'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
